@@ -50,6 +50,7 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
 }) => {
     const { isAuthenticated } = useUserContext();
     const { activeWorkspace, activeTenant } = useTenantContext();
+    const isWeb = Platform.OS === 'web';
     const wbsSupported = isWbsSupported(activeTenant);
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
@@ -77,6 +78,9 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
     const [profiles, setProfiles] = useState<Array<{ id: string; name: string; avatar?: string; departmentId?: string; department?: string }>>([]);
     const [selectedTargetType, setSelectedTargetType] = useState<'project' | 'department'>('project');
     const [isLoading, setIsLoading] = useState(false);
+    const [showLinkInput, setShowLinkInput] = useState(false);
+    const [draggedSubtaskId, setDraggedSubtaskId] = useState<string>();
+    const [subtaskDropTargetId, setSubtaskDropTargetId] = useState<string>();
     const [isSaving, setIsSaving] = useState(false);
 
     // Form fields
@@ -93,7 +97,7 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
     const [projectId, setProjectId] = useState('');
     const [wbsId, setWbsId] = useState('');
     const [taskTime, setTaskTime] = useState('14:00');
-    const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
+    const [attachments, setAttachments] = useState<Array<TaskAttachment & { source?: 'link' }>>([]);
     const [linkInput, setLinkInput] = useState('');
     const [isUploading, setIsUploading] = useState(false);
 
@@ -230,6 +234,9 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
             setTaskTime('14:00');
             setAttachments([]);
             setLinkInput('');
+            setShowLinkInput(false);
+            setDraggedSubtaskId(undefined);
+            setSubtaskDropTargetId(undefined);
         }
     }, [isOpened, isAuthenticated, activeTenant?.id, activeWorkspace?.id]);
 
@@ -283,17 +290,22 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
         }));
     };
 
-    const moveSubtask = (index: number, direction: 'up' | 'down') => {
+    const moveSubtask = (index: number, targetIndex: number) => {
         setNewTask(prev => {
             const list = [...(prev.subtasks || [])];
-            const targetIndex = direction === 'up' ? index - 1 : index + 1;
-            if (targetIndex < 0 || targetIndex >= list.length) return prev;
-            const temp = list[index];
-            list[index] = list[targetIndex];
-            list[targetIndex] = temp;
+            if (index < 0 || index >= list.length || targetIndex < 0 || targetIndex >= list.length || index === targetIndex) {
+                return prev;
+            }
+            const [subtask] = list.splice(index, 1);
+            list.splice(targetIndex, 0, subtask);
             return { ...prev, subtasks: list };
         });
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    };
+
+    const endSubtaskDrag = () => {
+        setDraggedSubtaskId(undefined);
+        setSubtaskDropTargetId(undefined);
     };
 
     const updateSubtaskTitle = (index: number, title: string) => {
@@ -444,10 +456,12 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
                 id: `att-${Date.now()}`,
                 uri: url,
                 name: linkInput.trim(),
-                type: 'file'
+                type: 'file',
+                source: 'link'
             }
         ]);
         setLinkInput('');
+        setShowLinkInput(false);
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     };
 
@@ -524,11 +538,74 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
         }
     };
 
+    const modules = [
+        { id: 'finance', label: 'Finance', icon: 'card-outline' },
+        { id: 'resources', label: 'Resources', icon: 'cube-outline' },
+        { id: 'people', label: 'People', icon: 'people-outline' },
+        { id: 'clock', label: 'Clock', icon: 'time-outline' },
+        { id: 'report', label: 'Report', icon: 'document-text-outline' },
+        ...(isAdidayaTenant ? [{ id: 'crew', label: 'Crew', icon: 'construct-outline' }] : []),
+    ];
+    const selectedModule = modules.find(module => module.id === newTask.linkedModule?.target);
+    const selectModule = (module?: (typeof modules)[number]) => {
+        setNewTask(prev => module ? {
+            ...prev,
+            taskType: 'linked_module',
+            linkedModule: {
+                target: module.id as NonNullable<Task['linkedModule']>['target'],
+                actionLabel: `Go To ${module.label}`,
+                route: `/${module.id}`,
+            },
+        } : { ...prev, taskType: 'generic', linkedModule: undefined });
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    };
+    const secondaryColor = isWeb ? textColor : '#FFFFFF';
+    const deleteButtonStyle = [styles.deleteCircle, {
+        backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.08)',
+    }];
+    const deleteIconColor = isDark ? '#FF6961' : '#C62828';
+    const fieldSurface = { backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth };
+
+    const linkEditor = (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: isWeb ? 8 : 0, marginBottom: isWeb ? 0 : 12 }}>
+            <TextInput
+                style={[styles.textInput, { flex: 1, fontSize: 14, color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
+                accessibilityLabel="Web link"
+                autoFocus={isWeb}
+                autoCapitalize="none"
+                onSubmitEditing={isWeb ? handleAddLink : undefined}
+                placeholder="Add web link..."
+                placeholderTextColor={placeholderColor}
+                value={linkInput}
+                onChangeText={setLinkInput}
+            />
+            <TouchableOpacity
+                onPress={handleAddLink}
+                style={[
+                    styles.addLinkButton,
+                    {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        backgroundColor: linkInput.trim() ? formaColor : formaTintBg,
+                        borderColor: linkInput.trim() ? formaColor : formaTintBorder,
+                        borderWidth: 1,
+                        paddingHorizontal: 16,
+                    }
+                ]}
+                disabled={!linkInput.trim()}
+            >
+                <Ionicons name="add" size={16} color={linkInput.trim() ? '#FFFFFF' : formaColor} />
+                <Text style={{ color: linkInput.trim() ? '#FFFFFF' : formaColor, fontWeight: '700', fontSize: 13.5 }}>Add Link</Text>
+            </TouchableOpacity>
+        </View>
+    );
+
     const renderInnerContent = () => (
         <View style={isEmbedded ? [styles.embeddedContainer, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }] : [styles.modalContent, { height: '92%', backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF' }]}>
             <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: isEmbedded ? 20 : 20, paddingBottom: Platform.OS === 'ios' ? 22 : 24 }}>
                 {/* Header */}
-                <View style={[styles.modalHeader, isEmbedded && { paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
+                <View style={[styles.modalHeader, isEmbedded && { paddingBottom: 14 }]}>
                     <Text style={[styles.modalTitle, { color: textColor }]}>Add New Task</Text>
                     <HeaderCircleButton
                         type="close"
@@ -548,9 +625,9 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
                                 style={{ flex: 1 }}
                                 showsVerticalScrollIndicator={false}
                                 keyboardShouldPersistTaps="handled"
-                                contentContainerStyle={{ paddingBottom: 80, paddingTop: 0 }}
+                                contentContainerStyle={{ paddingBottom: isWeb ? 16 : 80, paddingTop: 0 }}
                             >
-                                <View style={{ gap: 20, paddingTop: 12 }}>
+                                <View style={{ gap: isWeb ? 14 : 20, paddingTop: 12 }}>
                                     {/* Title */}
                                     <View style={styles.inputGroup}>
                                         <Text style={[styles.inputLabel, { color: subtextColor }]}>Task Title</Text>
@@ -685,289 +762,361 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
 
                                     {/* Assignees */}
                                     <View style={styles.inputGroup}>
-                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 0 }]}>Assignees</Text>
-                                            <TouchableOpacity 
-                                                onPress={() => setIsAssigneePickerVisible(true)} 
-                                                style={{ 
-                                                    flexDirection: 'row', 
-                                                    alignItems: 'center', 
-                                                    gap: 4, 
-                                                    paddingHorizontal: 12, 
-                                                    paddingVertical: 6, 
-                                                    borderRadius: 9999, 
-                                                    backgroundColor: formaColor 
-                                                }}
-                                            >
-                                                <Ionicons name="person-add" size={15} color="#FFFFFF" />
-                                                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Assign Users</Text>
-                                            </TouchableOpacity>
-                                        </View>
-                                        {newTask.assignees && newTask.assignees.length > 0 && (
-                                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                                {newTask.assignees.map(member => (
-                                                    <TouchableOpacity
-                                                        key={member.id}
-                                                        onPress={() => {
-                                                            setNewTask(prev => ({
-                                                                ...prev,
-                                                                assignees: prev.assignees?.filter(a => a.id !== member.id)
-                                                            }));
-                                                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                        }}
-                                                        style={[
-                                                            styles.avatarChip,
-                                                            {
-                                                                backgroundColor: '#007AFF',
-                                                                borderColor: 'transparent'
-                                                            }
-                                                        ]}
-                                                    >
-                                                        <View style={[styles.miniAvatar, { backgroundColor: '#FFFFFF', borderColor: 'transparent', width: 20, height: 20 }]}>
-                                                            <Text style={[styles.miniAvatarText, { color: '#007AFF', fontSize: 7 }]}>
-                                                                {((member.name || 'Staff').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase())}
-                                                            </Text>
-                                                        </View>
-                                                        <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>{member.name}</Text>
-                                                        <Ionicons name="close-circle" size={15} color="rgba(255,255,255,0.85)" />
-                                                    </TouchableOpacity>
-                                                ))}
+                                        {isWeb && <Text style={[styles.inputLabel, { color: subtextColor }]}>Assignees</Text>}
+                                        <View style={isWeb ? [styles.webTaskSectionBox, styles.webAssigneeBox, fieldSurface] : undefined}>
+                                            <View style={isWeb ? styles.webAssigneeActions : { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                                {!isWeb && <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 0 }]}>Assignees</Text>}
+                                                <TouchableOpacity
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel="Manage assignees"
+                                                    onPress={() => setIsAssigneePickerVisible(true)}
+                                                    style={{
+                                                        flexDirection: 'row',
+                                                        alignItems: 'center',
+                                                        gap: 4,
+                                                        paddingHorizontal: 12,
+                                                        paddingVertical: 6,
+                                                        borderRadius: 9999,
+                                                        backgroundColor: formaColor
+                                                    }}
+                                                >
+                                                    <Ionicons name="person-add" size={15} color="#FFFFFF" />
+                                                    <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>{isWeb && newTask.assignees?.length ? 'Edit' : 'Assign Users'}</Text>
+                                                </TouchableOpacity>
                                             </View>
-                                        )}
+                                            {newTask.assignees && newTask.assignees.length > 0 && (
+                                                <View style={[styles.assigneeChips, isWeb && styles.webAssigneeChips]}>
+                                                    {newTask.assignees.map(member => (
+                                                        <TouchableOpacity
+                                                            key={member.id}
+                                                            accessibilityRole="button"
+                                                            accessibilityLabel={`Remove ${member.name}`}
+                                                            onPress={() => {
+                                                                setNewTask(prev => ({
+                                                                    ...prev,
+                                                                    assignees: prev.assignees?.filter(a => a.id !== member.id)
+                                                                }));
+                                                                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                                            }}
+                                                            style={[
+                                                                styles.avatarChip,
+                                                                {
+                                                                    backgroundColor: isWeb ? fieldBg : '#0036F8',
+                                                                    borderColor: isWeb ? fieldBorderColor : 'transparent'
+                                                                }
+                                                            ]}
+                                                        >
+                                                            <View style={[styles.miniAvatar, { backgroundColor: '#FFFFFF', borderColor: 'transparent', width: 20, height: 20 }]}>
+                                                                <Text style={[styles.miniAvatarText, { color: '#0036F8', fontSize: 7 }]}>
+                                                                    {((member.name || 'Staff').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase())}
+                                                                </Text>
+                                                            </View>
+                                                            <Text numberOfLines={1} style={{ flexShrink: 1, color: secondaryColor, fontSize: 13, fontWeight: '600' }}>{member.name}</Text>
+                                                            <Ionicons name="close-circle" size={15} color={isWeb ? subtextColor : 'rgba(255,255,255,0.85)'} />
+                                                        </TouchableOpacity>
+                                                    ))}
+                                                </View>
+                                            )}
+                                        </View>
                                     </View>
 
                                     {/* Subtasks */}
                                     <View style={styles.inputGroup}>
-                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 0 }]}>Subtasks (Optional)</Text>
-                                            <TouchableOpacity 
-                                                onPress={addSubtask} 
-                                                style={{ 
-                                                    flexDirection: 'row', 
-                                                    alignItems: 'center', 
-                                                    gap: 4, 
-                                                    paddingHorizontal: 12, 
-                                                    paddingVertical: 6, 
-                                                    borderRadius: 9999, 
-                                                    backgroundColor: formaColor 
-                                                }}
-                                            >
-                                                <Ionicons name="add" size={16} color="#FFFFFF" />
-                                                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Add Subtask</Text>
-                                            </TouchableOpacity>
-                                        </View>
-                                        <View style={{ gap: 8 }}>
-                                            {newTask.subtasks?.map((sub, idx) => (
-                                                <View key={idx} style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                                                    <TextInput
-                                                        style={[styles.textInput, { flex: 1, fontSize: 14, color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
-                                                        placeholder="Subtask title"
-                                                        placeholderTextColor={placeholderColor}
-                                                        value={sub.title}
-                                                        onChangeText={(text) => updateSubtaskTitle(idx, text)}
-                                                    />
-                                                    {/* Move Up */}
-                                                    <TouchableOpacity
-                                                        disabled={idx === 0}
-                                                        onPress={() => moveSubtask(idx, 'up')}
-                                                        style={{
-                                                            width: 36,
-                                                            height: 36,
-                                                            borderRadius: 18,
-                                                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            opacity: idx === 0 ? 0.3 : 1
-                                                        }}
-                                                    >
-                                                        <Ionicons name="chevron-up" size={18} color={textColor} />
-                                                    </TouchableOpacity>
-                                                    {/* Move Down */}
-                                                    <TouchableOpacity
-                                                        disabled={idx === (newTask.subtasks?.length || 1) - 1}
-                                                        onPress={() => moveSubtask(idx, 'down')}
-                                                        style={{
-                                                            width: 36,
-                                                            height: 36,
-                                                            borderRadius: 18,
-                                                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            opacity: idx === (newTask.subtasks?.length || 1) - 1 ? 0.3 : 1
-                                                        }}
-                                                    >
-                                                        <Ionicons name="chevron-down" size={18} color={textColor} />
-                                                    </TouchableOpacity>
-                                                    {/* Delete */}
-                                                    <TouchableOpacity
-                                                        onPress={() => removeSubtask(idx)}
-                                                        style={{
-                                                            width: 36,
-                                                            height: 36,
-                                                            borderRadius: 18,
-                                                            backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.08)',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center'
-                                                        }}
-                                                    >
-                                                        <Ionicons name="trash-outline" size={17} color="#FF3B30" />
-                                                    </TouchableOpacity>
-                                                </View>
-                                            ))}
+                                        {isWeb && <Text style={[styles.inputLabel, { color: subtextColor }]}>Subtasks (Optional)</Text>}
+                                        <View style={isWeb ? [styles.webTaskSectionBox, styles.webSubtaskBox, fieldSurface] : undefined}>
+                                            <View style={isWeb ? styles.webTaskSectionActions : { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                                {!isWeb && <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 0 }]}>Subtasks (Optional)</Text>}
+                                                <TouchableOpacity
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel="Add subtask"
+                                                    onPress={addSubtask}
+                                                    style={{
+                                                        flexDirection: 'row',
+                                                        alignItems: 'center',
+                                                        gap: 4,
+                                                        paddingHorizontal: 12,
+                                                        paddingVertical: 6,
+                                                        borderRadius: 9999,
+                                                        backgroundColor: formaColor
+                                                    }}
+                                                >
+                                                    <Ionicons name="add" size={16} color="#FFFFFF" />
+                                                    <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Add Subtask</Text>
+                                                </TouchableOpacity>
+                                            </View>
+                                            <View style={{ gap: 8, display: isWeb && !newTask.subtasks?.length ? 'none' : 'flex' }}>
+                                                {newTask.subtasks?.map((sub, idx) => {
+                                                    const row = (
+                                                        <View key={sub.id} style={[
+                                                            styles.subtaskRow,
+                                                            isWeb && {
+                                                                borderBottomWidth: StyleSheet.hairlineWidth,
+                                                                borderBottomColor: isDark ? fieldBorderColor : '#E5E5EA',
+                                                                backgroundColor: subtaskDropTargetId === sub.id ? formaTintBg : undefined,
+                                                                opacity: draggedSubtaskId === sub.id ? 0.5 : 1,
+                                                            },
+                                                        ]}>
+                                                            {isWeb && (
+                                                                <button
+                                                                    type="button"
+                                                                    draggable
+                                                                    aria-label={`Reorder subtask ${idx + 1}`}
+                                                                    title="Drag to reorder or use the arrow keys"
+                                                                    onDragStart={event => {
+                                                                        event.dataTransfer.effectAllowed = 'move';
+                                                                        event.dataTransfer.setData('text/plain', sub.id);
+                                                                        setDraggedSubtaskId(sub.id);
+                                                                    }}
+                                                                    onDragEnd={endSubtaskDrag}
+                                                                    onKeyDown={event => {
+                                                                        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                                                                        event.preventDefault();
+                                                                        moveSubtask(idx, idx + (event.key === 'ArrowUp' ? -1 : 1));
+                                                                    }}
+                                                                    style={{
+                                                                        width: 32,
+                                                                        height: 36,
+                                                                        display: 'grid',
+                                                                        placeItems: 'center',
+                                                                        border: 0,
+                                                                        background: 'transparent',
+                                                                        cursor: draggedSubtaskId === sub.id ? 'grabbing' : 'grab',
+                                                                    }}
+                                                                >
+                                                                    <Ionicons name="reorder-two-outline" size={20} color={subtextColor} />
+                                                                </button>
+                                                            )}
+                                                            <TextInput
+                                                                style={isWeb
+                                                                    ? [styles.webSubtaskInput, { color: textColor }]
+                                                                    : [styles.textInput, { flex: 1, fontSize: 14, color: textColor, ...fieldSurface }]}
+                                                                placeholder="Subtask title"
+                                                                placeholderTextColor={placeholderColor}
+                                                                value={sub.title}
+                                                                onChangeText={(text) => updateSubtaskTitle(idx, text)}
+                                                            />
+                                                            {isWeb ? (
+                                                                <TouchableOpacity
+                                                                    accessibilityRole="button"
+                                                                    accessibilityLabel={`Delete subtask ${idx + 1}`}
+                                                                    onPress={() => removeSubtask(idx)}
+                                                                    style={deleteButtonStyle}
+                                                                >
+                                                                    <Ionicons name="trash-outline" size={16} color={deleteIconColor} />
+                                                                </TouchableOpacity>
+                                                            ) : (
+                                                                <>
+                                                                    {/* Move Up */}
+                                                                    <TouchableOpacity
+                                                                        disabled={idx === 0}
+                                                                        onPress={() => moveSubtask(idx, idx - 1)}
+                                                                        style={{
+                                                                            width: 36,
+                                                                            height: 36,
+                                                                            borderRadius: 18,
+                                                                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            opacity: idx === 0 ? 0.3 : 1
+                                                                        }}
+                                                                    >
+                                                                        <Ionicons name="chevron-up" size={18} color={textColor} />
+                                                                    </TouchableOpacity>
+                                                                    {/* Move Down */}
+                                                                    <TouchableOpacity
+                                                                        disabled={idx === (newTask.subtasks?.length || 1) - 1}
+                                                                        onPress={() => moveSubtask(idx, idx + 1)}
+                                                                        style={{
+                                                                            width: 36,
+                                                                            height: 36,
+                                                                            borderRadius: 18,
+                                                                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            opacity: idx === (newTask.subtasks?.length || 1) - 1 ? 0.3 : 1
+                                                                        }}
+                                                                    >
+                                                                        <Ionicons name="chevron-down" size={18} color={textColor} />
+                                                                    </TouchableOpacity>
+                                                                    {/* Delete */}
+                                                                    <TouchableOpacity
+                                                                        onPress={() => removeSubtask(idx)}
+                                                                        style={{
+                                                                            width: 36,
+                                                                            height: 36,
+                                                                            borderRadius: 18,
+                                                                            backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.08)',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center'
+                                                                        }}
+                                                                    >
+                                                                        <Ionicons name="trash-outline" size={17} color="#FF3B30" />
+                                                                    </TouchableOpacity>
+                                                                </>
+                                                            )}
+                                                        </View>
+                                                    );
+                                                    if (!isWeb) return row;
+
+                                                    return (
+                                                        <div
+                                                            key={sub.id}
+                                                            onDragOver={event => {
+                                                                if (!draggedSubtaskId) return;
+                                                                event.preventDefault();
+                                                                event.dataTransfer.dropEffect = 'move';
+                                                                setSubtaskDropTargetId(draggedSubtaskId === sub.id ? undefined : sub.id);
+                                                            }}
+                                                            onDrop={event => {
+                                                                if (!draggedSubtaskId) return;
+                                                                event.preventDefault();
+                                                                const sourceIndex = newTask.subtasks?.findIndex(item => item.id === draggedSubtaskId) ?? -1;
+                                                                moveSubtask(sourceIndex, idx);
+                                                                endSubtaskDrag();
+                                                            }}
+                                                        >
+                                                            {row}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </View>
                                         </View>
                                     </View>
 
                                     {/* Linked Module */}
                                     <View style={styles.inputGroup}>
                                         <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 10 }]}>Link to Module (Optional)</Text>
-                                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                            {[
-                                                { id: 'finance', label: 'Finance', icon: 'card-outline' },
-                                                { id: 'resources', label: 'Resources', icon: 'cube-outline' },
-                                                { id: 'people', label: 'People', icon: 'people-outline' },
-                                                { id: 'clock', label: 'Clock', icon: 'time-outline' },
-                                                { id: 'report', label: 'Report', icon: 'document-text-outline' },
-                                                ...(isAdidayaTenant ? [{ id: 'crew', label: 'Crew', icon: 'construct-outline' }] : [])
-                                            ].map(module => {
-                                                const isSelected = newTask.taskType === 'linked_module' && newTask.linkedModule?.target === module.id;
-                                                return (
-                                                    <TouchableOpacity
-                                                        key={module.id}
-                                                        onPress={() => {
-                                                             if (isSelected) {
-                                                                setNewTask(prev => ({ ...prev, taskType: 'generic', linkedModule: undefined }));
-                                                            } else {
-                                                                setNewTask(prev => ({
-                                                                    ...prev,
-                                                                    taskType: 'linked_module',
-                                                                    linkedModule: {
-                                                                        target: module.id as any,
-                                                                        actionLabel: `Go To ${module.label}`,
-                                                                        route: `/${module.id}`
-                                                                    }
-                                                                }));
-                                                            }
-                                                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                        }}
-                                                        style={[
-                                                            styles.modulePill,
-                                                            {
-                                                                backgroundColor: isSelected ? '#007AFF' : fieldBg,
-                                                                borderColor: isSelected ? '#007AFF' : fieldBorderColor,
-                                                                borderWidth: isSelected ? 1 : fieldBorderWidth,
-                                                            }
-                                                        ]}
-                                                    >
-                                                        <Ionicons name={module.icon as any} size={16} color={isSelected ? '#FFFFFF' : textColor} />
-                                                        <Text style={[styles.modulePillLabel, { color: isSelected ? '#FFFFFF' : textColor }]}>{module.label}</Text>
-                                                        {isSelected && (
-                                                            <Ionicons name="checkmark" size={14} color="#FFFFFF" style={{ marginLeft: 2 }} />
-                                                        )}
-                                                    </TouchableOpacity>
-                                                );
-                                            })}
-                                        </View>
+                                        {isWeb ? (
+                                            <ContextMenu
+                                                dropdownMenuMode
+                                                title="Select module"
+                                                actions={[
+                                                    ...modules.map(module => ({ title: module.label })),
+                                                    ...(selectedModule ? [{ title: 'Remove module link' }] : []),
+                                                ]}
+                                                onPress={({ nativeEvent: { index } }) => selectModule(modules[index])}
+                                            >
+                                                <View style={[styles.webDisclosureField, fieldSurface]}>
+                                                    <Text style={{ flex: 1, color: selectedModule ? textColor : placeholderColor }}>
+                                                        {selectedModule?.label || 'Select module'}
+                                                    </Text>
+                                                    <Ionicons name="chevron-down" size={16} color={subtextColor} />
+                                                </View>
+                                            </ContextMenu>
+                                        ) : (
+                                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                                                {modules.map(module => {
+                                                    const isSelected = newTask.taskType === 'linked_module' && newTask.linkedModule?.target === module.id;
+                                                    return (
+                                                        <TouchableOpacity
+                                                            key={module.id}
+                                                            onPress={() => selectModule(isSelected ? undefined : module)}
+                                                            style={[
+                                                                styles.modulePill,
+                                                                {
+                                                                    backgroundColor: isSelected ? '#0036F8' : fieldBg,
+                                                                    borderColor: isSelected ? '#0036F8' : fieldBorderColor,
+                                                                    borderWidth: isSelected ? 1 : fieldBorderWidth,
+                                                                }
+                                                            ]}
+                                                        >
+                                                            <Ionicons name={module.icon as any} size={16} color={isSelected ? '#FFFFFF' : textColor} />
+                                                            <Text style={[styles.modulePillLabel, { color: isSelected ? '#FFFFFF' : textColor }]}>{module.label}</Text>
+                                                            {isSelected && (
+                                                                <Ionicons name="checkmark" size={14} color="#FFFFFF" style={{ marginLeft: 2 }} />
+                                                            )}
+                                                        </TouchableOpacity>
+                                                    );
+                                                })}
+                                            </View>
+                                        )}
                                     </View>
 
                                     {/* Attachments Section */}
                                     <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 8 }]}>Attachments (Links / Files)</Text>
+                                        <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 8 }]}>{isWeb ? 'Attachments' : 'Attachments (Links / Files)'}</Text>
                                         
                                         {/* List existing attachments */}
-                                        <View style={{ gap: 8, marginBottom: 12 }}>
+                                        <View style={{ gap: 8, marginBottom: !isWeb || attachments.length ? 8 : 0 }}>
                                             {attachments.map(att => {
-                                                const isLink = att.uri.startsWith('http');
+                                                const icon = att.source === 'link'
+                                                    ? 'link-outline'
+                                                    : att.type === 'image' ? 'image-outline' : 'document-attach-outline';
                                                 return (
                                                     <View key={att.id} style={[styles.attachmentRow, { backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}>
-                                                        <Ionicons name={isLink ? "link" : (att.type === 'image' ? "image-outline" : "document-text-outline")} size={18} color={textColor} />
+                                                        <Ionicons name={icon} size={18} color={textColor} />
                                                         <Text style={{ color: textColor, flex: 1, fontSize: 14 }} numberOfLines={1}>
                                                             {att.name}
                                                         </Text>
                                                         <TouchableOpacity 
-                                                            onPress={() => handleRemoveAttachment(att.id)} 
-                                                            style={{
-                                                                width: 32,
-                                                                height: 32,
-                                                                borderRadius: 16,
-                                                                backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.08)',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center'
-                                                            }}
+                                                            accessibilityRole="button"
+                                                            accessibilityLabel={`Remove attachment ${att.name}`}
+                                                            onPress={() => handleRemoveAttachment(att.id)}
+                                                            style={deleteButtonStyle}
                                                         >
-                                                            <Ionicons name="trash-outline" size={16} color="#FF3B30" />
+                                                            <Ionicons name="trash-outline" size={16} color={deleteIconColor} />
                                                         </TouchableOpacity>
                                                     </View>
                                                 );
                                             })}
                                         </View>
 
-                                        {/* Input fields to add Link or pick File */}
-                                        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-                                            <TextInput
-                                                style={[styles.textInput, { flex: 1, fontSize: 14, color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
-                                                placeholder="Add web link..."
-                                                placeholderTextColor={placeholderColor}
-                                                value={linkInput}
-                                                onChangeText={setLinkInput}
-                                            />
-                                            <TouchableOpacity 
-                                                onPress={handleAddLink}
+                                        {!isWeb && linkEditor}
+                                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                                            {isWeb && (
+                                                <TouchableOpacity
+                                                    accessibilityRole="button"
+                                                    accessibilityState={{ expanded: showLinkInput }}
+                                                    onPress={() => setShowLinkInput(open => !open)}
+                                                    style={[
+                                                        styles.mediaButton,
+                                                        {
+                                                            backgroundColor: showLinkInput ? formaColor : formaTintBg,
+                                                            borderColor: showLinkInput ? formaColor : formaTintBorder,
+                                                        },
+                                                    ]}
+                                                >
+                                                    <Ionicons name="link-outline" size={17} color={showLinkInput ? '#FFFFFF' : formaColor} />
+                                                    <Text style={{ color: showLinkInput ? '#FFFFFF' : formaColor, fontSize: 13, fontWeight: '600' }}>Link</Text>
+                                                </TouchableOpacity>
+                                            )}
+                                            <TouchableOpacity
+                                                onPress={handlePickImage}
                                                 style={[
-                                                    styles.addLinkButton, 
-                                                    { 
-                                                        flexDirection: 'row',
-                                                        alignItems: 'center',
-                                                        gap: 4,
-                                                        backgroundColor: linkInput.trim() ? formaColor : formaTintBg, 
-                                                        borderColor: linkInput.trim() ? formaColor : formaTintBorder, 
-                                                        borderWidth: 1,
-                                                        paddingHorizontal: 16,
-                                                    }
-                                                ]}
-                                                disabled={!linkInput.trim()}
-                                            >
-                                                <Ionicons name="add" size={16} color={linkInput.trim() ? '#FFFFFF' : formaColor} />
-                                                <Text style={{ color: linkInput.trim() ? '#FFFFFF' : formaColor, fontWeight: '700', fontSize: 13.5 }}>Add Link</Text>
-                                            </TouchableOpacity>
-                                        </View>
-
-                                        <View style={{ flexDirection: 'row', gap: 10 }}>
-                                            <TouchableOpacity 
-                                                onPress={handlePickImage} 
-                                                style={[
-                                                    styles.mediaButton, 
-                                                    { 
-                                                        backgroundColor: formaTintBg, 
-                                                        borderColor: formaTintBorder, 
-                                                        borderWidth: 1 
+                                                    styles.mediaButton,
+                                                    {
+                                                        backgroundColor: formaTintBg,
+                                                        borderColor: formaTintBorder,
+                                                        borderWidth: 1
                                                     }
                                                 ]}
                                                 disabled={isUploading}
                                             >
                                                 <Ionicons name="image-outline" size={17} color={formaColor} />
-                                                <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>Pick Photo</Text>
+                                                <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>{isWeb ? 'Photo' : 'Pick Photo'}</Text>
                                             </TouchableOpacity>
 
-                                            <TouchableOpacity 
-                                                onPress={handlePickFile} 
+                                            <TouchableOpacity
+                                                onPress={handlePickFile}
                                                 style={[
-                                                    styles.mediaButton, 
-                                                    { 
-                                                        backgroundColor: formaTintBg, 
-                                                        borderColor: formaTintBorder, 
-                                                        borderWidth: 1 
+                                                    styles.mediaButton,
+                                                    {
+                                                        backgroundColor: formaTintBg,
+                                                        borderColor: formaTintBorder,
+                                                        borderWidth: 1
                                                     }
                                                 ]}
                                                 disabled={isUploading}
                                             >
                                                 <Ionicons name="document-attach-outline" size={17} color={formaColor} />
-                                                <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>Upload File</Text>
+                                                <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>{isWeb ? 'File' : 'Upload File'}</Text>
                                             </TouchableOpacity>
                                         </View>
+                                        {isWeb && showLinkInput && linkEditor}
 
                                         {isUploading && (
                                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
-                                                <ActivityIndicator size="small" color="#007AFF" />
+                                                <ActivityIndicator size="small" color="#0036F8" />
                                                 <Text style={{ color: subtextColor, fontSize: 12, fontWeight: '500' }}>Uploading attachment...</Text>
                                             </View>
                                         )}
@@ -1024,6 +1173,7 @@ export const SwiftUIAddTaskSheet: React.FC<SwiftUIAddTaskSheetProps> = ({
                 visible={isAssigneePickerVisible}
                 onClose={() => setIsAssigneePickerVisible(false)}
                 title="Select Assignees"
+                tintColor={isWeb ? formaColor : undefined}
                 items={assigneeOptions.map(m => ({ id: m.id, label: m.name }))}
                 selectedIds={newTask.assignees?.map(a => a.id) || []}
                 emptyTitle={selectedTargetType === 'department' ? "No people in this department" : "No assignees found"}
@@ -1178,7 +1328,66 @@ const styles = StyleSheet.create({
         minHeight: 100,
         textAlignVertical: 'top',
     },
+    webTaskSectionBox: {
+        minHeight: 48,
+        borderRadius: 20,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        gap: 8,
+    },
+    webAssigneeBox: {
+        flexDirection: 'row-reverse',
+        alignItems: 'flex-start',
+    },
+    webAssigneeActions: {
+        flexShrink: 0,
+    },
+    assigneeChips: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    webAssigneeChips: {
+        flex: 1,
+        minWidth: 0,
+    },
+    webSubtaskBox: {
+        flexDirection: 'column-reverse',
+    },
+    subtaskRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    webSubtaskInput: {
+        flex: 1,
+        minWidth: 0,
+        height: 42,
+        paddingHorizontal: 6,
+        fontSize: 14,
+    },
+    webTaskSectionActions: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+    },
+    webDisclosureField: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        minHeight: 44,
+        paddingHorizontal: 14,
+        borderRadius: 22,
+    },
+    deleteCircle: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     avatarChip: {
+        maxWidth: '100%',
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 10,

@@ -16,7 +16,8 @@ import { useTheme } from '@/context/ThemeContext';
 import { useUserContext } from '@/context/UserProvider';
 import { useTenantContext } from '@/context/TenantContext';
 import { UnauthenticatedView } from '@/components/ui/UnauthenticatedView';
-import { Ionicons } from '@expo/vector-icons';
+import { tableToolbarSurface } from '@/components/ui/DesktopRecordTable';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, router, usePathname, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -119,6 +120,7 @@ export default function ProjectScreen() {
     const [activeSegment, setActiveSegment] = useState<string>('all');
     const [showInlineSearch, setShowInlineSearch] = useState(false);
     const [isSetupMode, setIsSetupMode] = useState(false);
+    const [projectView, setProjectView] = useState<'card' | 'grid'>('card');
     const [activeSetupModule, setActiveSetupModule] = useState<ProjectSetupModule>('general_settings');
     const setupGroups: ProjectSetupGroup[] = ['general', 'configuration', 'access', 'system'];
     const isFocused = useIsFocused();
@@ -128,6 +130,7 @@ export default function ProjectScreen() {
     const workspaceQuery=useLocalSearchParams<{project?:string;section?:string;focus?:string;register?:string}>();
     const requestedProjectId=readProjectWorkspaceLocation(workspaceQuery).projectId;
     const focusedProject=isAuthenticated?projects.find(project=>project.id===requestedProjectId)||null:null;
+    const showProjectGrid = isDesktopWeb && projectView === 'grid' && !isSetupMode && !focusedProject;
     const setFocusedProject=(project:Project|null)=>{if((project?.id||'')!==requestedProjectId)router.setParams(projectWorkspaceParams(project?.id));};
     const [projectsLoaded,setProjectsLoaded]=useState(false);
     const [activeProjectTab, setActiveProjectTab] = useState<string>('overview');
@@ -434,9 +437,10 @@ export default function ProjectScreen() {
                 <View style={styles.splitRoot}>
                     {/* Left Pane: Projects List / Setup Menu (flex: 1) OR Main Work Feed in Workspace Mode (flex: 2) */}
                     <Animated.View
-                        layout={Layout.springify().damping(28).stiffness(280)}
+                        layout={focusedProject ? Layout.springify().damping(28).stiffness(280) : undefined}
                         style={[
                             styles.splitLeftPane,
+                            showProjectGrid && styles.projectGridPane,
                             focusedProject && activeProjectTab !== 'setup' && !projectDetailSetup && {
                                 width: undefined, minWidth: 0, maxWidth: undefined,
                                 flexBasis: 0, flexGrow: 1, flexShrink: 1, borderRightWidth: 0,
@@ -444,7 +448,7 @@ export default function ProjectScreen() {
                             {
                                 flex: (focusedProject && activeProjectTab !== 'setup' && !projectDetailSetup) ? 2 : 1,
                                 borderRightColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-                                ...(Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
+                                ...(focusedProject && Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
                             }
                         ]}
                     >
@@ -688,11 +692,23 @@ export default function ProjectScreen() {
                                         {isAuthenticated && (
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                                 <TouchableOpacity
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={showProjectGrid ? 'Switch to Card View' : 'Switch to Grid View'}
+                                                    onPress={() => setProjectView(showProjectGrid ? 'card' : 'grid')}
+                                                    style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
+                                                >
+                                                    <MaterialCommunityIcons
+                                                        name={showProjectGrid ? 'view-grid-outline' : 'view-split-vertical'}
+                                                        size={17}
+                                                        color={textColor}
+                                                    />
+                                                </TouchableOpacity>
+                                                <TouchableOpacity
                                                     onPress={() => {
                                                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                                         setShowInlineSearch(prev => !prev);
                                                     }}
-                                                    style={[styles.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                                    style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
                                                 >
                                                     <Ionicons name="search-outline" size={16} color={textColor} />
                                                 </TouchableOpacity>
@@ -701,7 +717,7 @@ export default function ProjectScreen() {
                                                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                                         setIsSetupMode(true);
                                                     }}
-                                                    style={[styles.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                                    style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
                                                 >
                                                     <Ionicons name="settings-outline" size={16} color={textColor} />
                                                 </TouchableOpacity>
@@ -775,6 +791,63 @@ export default function ProjectScreen() {
                                                     : 'Create a new project to get started.'}
                                             </Text>
                                         </View>
+                                    ) : showProjectGrid ? (
+                                        <div style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))',
+                                            gap: 16,
+                                        }}>
+                                            {filteredProjects.map(project => {
+                                                const badge = formatProjectBadge(project, numberingSettings);
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={project.id}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={`Open ${project.title}`}
+                                                        activeOpacity={0.75}
+                                                        onPress={() => {
+                                                            setFocusedProject(project);
+                                                            setActiveProjectTab('overview');
+                                                        }}
+                                                        style={[styles.projectGridCard, {
+                                                            backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
+                                                            borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+                                                        }]}
+                                                    >
+                                                        {project.heroImage ? (
+                                                            <Image source={project.heroImage} style={styles.projectGridCover} resizeMode="cover" />
+                                                        ) : (
+                                                            <View style={[
+                                                                styles.projectGridCover,
+                                                                styles.projectGridCoverFallback,
+                                                                { backgroundColor: isDark ? '#242427' : '#EAEAEE' },
+                                                            ]}>
+                                                                <TenantBrandLogo tenant={activeTenant} size={50} isDark={isDark} />
+                                                            </View>
+                                                        )}
+                                                        <View style={styles.projectGridBody}>
+                                                            <View style={styles.projectGridInfo}>
+                                                                {!!badge && (
+                                                                    <View style={[styles.smallPill, {
+                                                                        alignSelf: 'flex-start',
+                                                                        backgroundColor: isDark ? '#2C2C2E' : '#EAEAEE',
+                                                                    }]}>
+                                                                        <Text style={[styles.smallPillText, { color: textColor }]}>{badge}</Text>
+                                                                    </View>
+                                                                )}
+                                                                <Text numberOfLines={1} style={[styles.projectGridTitle, { color: textColor }]}>
+                                                                    {project.title}
+                                                                </Text>
+                                                                <Text numberOfLines={1} style={[styles.compactSubtext, { color: subtextColor }]}>
+                                                                    {[project.location, project.phase].filter(Boolean).join(' • ')}
+                                                                </Text>
+                                                            </View>
+                                                            <ProgressRing progress={project.progress} size={42} strokeWidth={3} />
+                                                        </View>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </div>
                                     ) : (
                                         <View style={{ gap: 8 }}>
                                             {filteredProjects.map((project, index) => {
@@ -842,8 +915,8 @@ export default function ProjectScreen() {
                     </Animated.View>
 
                     {/* Right Pane: Inspector / Detail pane (flex: 1 in workspace mode, flex: 2 in preview mode / setup mode) */}
-                    <Animated.View
-                        layout={Layout.springify().damping(28).stiffness(280)}
+                    {!showProjectGrid && <Animated.View
+                        layout={focusedProject ? Layout.springify().damping(28).stiffness(280) : undefined}
                         style={[
                             styles.splitRightPane,
                             {
@@ -851,7 +924,7 @@ export default function ProjectScreen() {
                                 backgroundColor: isDark ? '#000000' : '#F2F2F7',
                                 borderLeftWidth: StyleSheet.hairlineWidth,
                                 borderLeftColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-                                ...(Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
+                                ...(focusedProject && Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
                             }
                         ]}
                     >
@@ -955,7 +1028,7 @@ export default function ProjectScreen() {
                                 />
                             </Animated.View>
                         ) : selectedProject ? (
-                            <Animated.View key={`preview-${selectedProject.id}`} entering={FadeInRight.duration(240)} style={{ flex: 1 }}>
+                            <Animated.View key={`preview-${selectedProject.id}`} entering={FadeIn.duration(120)} style={{ flex: 1 }}>
                                 <ProjectDetailContent
                                     projectId={selectedProject.id}
                                     initialProject={selectedProject}
@@ -992,7 +1065,7 @@ export default function ProjectScreen() {
                                 </Text>
                             </View>
                         )}
-                    </Animated.View>
+                    </Animated.View>}
                 </View>
             ) : (
                 <ScrollView
@@ -1438,6 +1511,38 @@ const styles = StyleSheet.create({
         height: '100%',
         borderRightWidth: StyleSheet.hairlineWidth,
         overflow: 'hidden',
+    },
+    projectGridPane: {
+        minWidth: 0,
+        borderRightWidth: 0,
+    },
+    projectGridCard: {
+        borderRadius: 20,
+        borderWidth: 1,
+        overflow: 'hidden',
+    },
+    projectGridCover: {
+        width: '100%',
+        aspectRatio: 16 / 9,
+    },
+    projectGridCoverFallback: {
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    projectGridBody: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        padding: 14,
+    },
+    projectGridInfo: {
+        flex: 1,
+        minWidth: 0,
+        gap: 5,
+    },
+    projectGridTitle: {
+        fontSize: 16,
+        fontWeight: '700',
     },
     splitListHeader: { ...DESKTOP_PANEL_HEADER },
     splitListHeaderTitleRow: { ...DESKTOP_PANEL_TITLE_ROW },

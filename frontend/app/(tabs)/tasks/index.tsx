@@ -1,3 +1,4 @@
+import { DesktopRecordTable, TableViewToggle, tableToolbarSurface } from '@/components/ui/DesktopRecordTable';
 import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import { HeaderBlurBackground } from '@/components/ui/HeaderBlurBackground';
 import { FormaBlue } from '@/constants/theme';
@@ -38,6 +39,8 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 export default function TaskScreen() {
     const { width } = useWindowDimensions();
     const isDesktopWeb = Platform.OS === 'web' && width >= 768;
+    const [viewMode, setViewMode] = useState<'split' | 'table'>('split');
+    const showTable = isDesktopWeb && viewMode === 'table';
     const { searchQuery, setSearchQuery, setIsSearchVisible, isSearchVisible, setContextAction } = useSearch();
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
@@ -485,6 +488,13 @@ export default function TaskScreen() {
         return { label: 'Projects', icon: 'folder.fill', color: '#007AFF' };
     };
 
+    const isDeadlineOverdue = (task: Task) => {
+        if (!task.dueDate || task.status === 'done') return false;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        return new Date(`${task.dueDate.slice(0, 10)}T00:00:00`).getTime() < today.getTime();
+    };
+
     const renderTaskCard = ({
         task,
         index,
@@ -500,10 +510,7 @@ export default function TaskScreen() {
         const doneSubtasks = task.subtasks?.filter(s => s.isDone).length || 0;
         const totalSubtasks = task.subtasks?.length || 0;
 
-        const now = new Date();
-        now.setHours(0, 0, 0, 0);
-        const todayStr = now.toISOString().split('T')[0];
-        const isOverdue = task.dueDate < todayStr && task.status !== 'done';
+        const isOverdue = isDeadlineOverdue(task);
 
         // Solid white card without border or shadow, highlighted if active
         const cardBg = isSelected
@@ -704,15 +711,22 @@ export default function TaskScreen() {
             {isDesktopWeb ? (
                 <View style={[styles.splitRoot, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
                     {/* Left Pane: Tasks List (flex: 1) */}
-                    <View style={[styles.splitLeftPane, { borderRightColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)', backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
+                    <View style={[styles.splitLeftPane, showTable && styles.tablePane, { borderRightColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)', backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
                         <View style={styles.splitListHeader}>
                             <View style={styles.splitListHeaderTitleRow}>
                                 <Text style={[styles.splitListHeaderTitle, { color: textColor }]}>Tasks</Text>
                                 {isAuthenticated && (
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                        {isDesktopWeb && (
+                                            <TableViewToggle
+                                                table={showTable}
+                                                isDark={isDark}
+                                                onPress={() => setViewMode(showTable ? 'split' : 'table')}
+                                            />
+                                        )}
                                         <TouchableOpacity
                                             onPress={() => setShowInlineSearch(prev => !prev)}
-                                            style={[styles.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                            style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
                                         >
                                             <Ionicons name="search-outline" size={16} color={textColor} />
                                         </TouchableOpacity>
@@ -788,6 +802,38 @@ export default function TaskScreen() {
                                             : 'Create a new task to get started.'}
                                     </Text>
                                 </View>
+                            ) : showTable ? (
+                                <DesktopRecordTable<Task>
+                                    records={filteredTasks}
+                                    isDark={isDark}
+                                    onSelect={task => {
+                                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                        setIsAddModalVisible(false);
+                                        setSelectedTask(prev => prev?.id === task.id ? null : task);
+                                    }}
+                                    columns={[
+                                        {
+                                            label: 'Task',
+                                            minWidth: 180,
+                                            flex: 2,
+                                            value: task => task.title,
+                                            suffix: ({ subtasks }) => subtasks?.length
+                                                ? `${subtasks.filter(subtask => subtask.isDone).length}/${subtasks.length}`
+                                                : undefined,
+                                        },
+                                        { label: 'Project / Dept', minWidth: 144, value: task => task.project, prefix: task => task.projectCode },
+                                        { label: 'Assignees', minWidth: 126, value: task => task.assignees?.map(member => member.name).join(', ') },
+                                        {
+                                            label: 'Deadline',
+                                            minWidth: 94,
+                                            value: task => formatCardDate(task.dueDate),
+                                            sortValue: task => task.dueDate,
+                                            color: task => isDeadlineOverdue(task) ? (isDark ? '#FF6961' : '#C62828') : undefined,
+                                        },
+                                        { label: 'Priority', minWidth: 70, value: task => task.priority && task.priority.charAt(0).toUpperCase() + task.priority.slice(1), sortValue: task => ['urgent', 'high', 'medium', 'low'].indexOf(task.priority) },
+                                        { label: 'Status', minWidth: 88, value: task => getStatusStyles(task.status).label, color: task => getStatusStyles(task.status).color },
+                                    ]}
+                                />
                             ) : (
                                 <View style={{ gap: 8 }}>
                                     {filteredTasks.map((task, index) => {
@@ -805,8 +851,8 @@ export default function TaskScreen() {
                         </ScrollView>
                     </View>
 
-                    {/* Right Pane: Embedded Task Detail or Add Task (flex: 2) */}
-                    <View style={[styles.splitRightPane, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
+                    {(!showTable || isAddModalVisible || selectedTask) &&
+                    <View style={[styles.splitRightPane, showTable && styles.tableDetailPane, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
                         {isAddModalVisible ? (
                             <SwiftUIAddTaskSheet
                                 isOpened={true}
@@ -864,7 +910,7 @@ export default function TaskScreen() {
                                 </TouchableOpacity>
                             </View>
                         )}
-                    </View>
+                    </View>}
                 </View>
             ) : (
                 <SwipeTabWrapper
@@ -1470,6 +1516,21 @@ const styles = StyleSheet.create({
         borderRightWidth: StyleSheet.hairlineWidth,
         display: 'flex',
         flexDirection: 'column',
+    },
+    tablePane: {
+        borderRightWidth: 0,
+    },
+    tableDetailPane: {
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: '62%',
+        zIndex: 1,
+        minWidth: 420,
+        maxWidth: '100%',
+        borderLeftWidth: StyleSheet.hairlineWidth,
+        borderLeftColor: 'rgba(128,128,128,0.3)',
     },
     splitListHeader: { ...DESKTOP_PANEL_HEADER },
     splitListHeaderTitleRow: { ...DESKTOP_PANEL_TITLE_ROW },

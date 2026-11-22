@@ -65,7 +65,9 @@ export function MultiSearchablePicker({
     const cardBg = isDark ? '#1C1C1E' : '#FFFFFF';
 
     const activeColor = tintColor || '#007AFF';
-    const activeBg = isDark ? 'rgba(0, 122, 255,0.18)' : 'rgba(0, 122, 255,0.08)';
+    const activeBg = /^#[0-9a-f]{6}$/i.test(activeColor)
+        ? `${activeColor}${isDark ? '2E' : '14'}`
+        : (isDark ? 'rgba(0,122,255,0.18)' : 'rgba(0,122,255,0.08)');
 
     useEffect(() => {
         if (visible) {

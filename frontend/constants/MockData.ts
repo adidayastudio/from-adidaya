@@ -169,6 +169,7 @@ export interface Action {
     };
     attachments?: TaskAttachment[];
     submitter?: string;
+    reviewers?: Array<{ id: string; name: string }>;
 }
 
 export const PROJECTS: Project[] = [

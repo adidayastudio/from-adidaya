@@ -17,12 +17,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useTheme } from '@/context/ThemeContext';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GlassView } from '@/components/ui/GlassView';
-import { PillButton } from '@/components/ui/PillButton';
 import { HeaderCircleButton } from '@/components/ui/HeaderCircleButton';
 import { FormaBlue } from '@/constants/theme';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { PlatformContextMenu } from '@/components/ui/PlatformContextMenu';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
 import { LiquidDatePicker } from '@/components/ui/LiquidDatePicker';
 import { MultiSearchablePicker } from '@/components/ui/MultiSearchablePicker';
@@ -37,6 +35,7 @@ export interface SwiftUIAddActionSheetProps {
     onClose: () => void;
     onSave: (action: Action) => void;
     defaultProjectId?: string;
+    isEmbedded?: boolean;
 }
 
 const ACTION_TYPES = [
@@ -51,10 +50,11 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
     isOpened,
     onClose,
     onSave,
+    defaultProjectId,
+    isEmbedded = false,
 }) => {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
-    const insets = useSafeAreaInsets();
     const { profile, isAuthenticated } = useUserContext();
     const { activeTenant, activeWorkspace } = useTenantContext();
     
@@ -68,6 +68,7 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
     const formaTintBg = isDark ? 'rgba(10, 132, 255, 0.15)' : 'rgba(10, 132, 255, 0.1)';
     const formaTintBorder = isDark ? 'rgba(10, 132, 255, 0.3)' : 'rgba(10, 132, 255, 0.25)';
 
+    const isWeb = Platform.OS === 'web';
     const isAdidayaTenant = !!activeTenant && (
         (activeTenant.name || '').toLowerCase().includes('adidaya') ||
         (activeTenant.slug || '').toLowerCase().includes('adidaya') ||
@@ -96,8 +97,9 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
     const [moduleTarget, setModuleTarget] = useState<'none' | Action['module']>('none');
     
     // Attachments
-    const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
+    const [attachments, setAttachments] = useState<Array<TaskAttachment & { source?: 'link' }>>([]);
     const [linkInput, setLinkInput] = useState('');
+    const [showLinkInput, setShowLinkInput] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
 
     // Pickers visibility
@@ -107,41 +109,52 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
 
     // Load data from Supabase
     useEffect(() => {
-        if (isOpened && isAuthenticated) {
-            const currentTenantId = activeTenant?.id;
-            setIsLoading(true);
-            Promise.all([
-                getProjects(activeWorkspace?.id),
-                getDepartments(),
-                getProfiles(currentTenantId)
-            ]).then(([projs, depts, profs]) => {
-                setProjects(projs);
-                setDepartments(depts);
-                setProfiles(profs);
-                if (projs.length > 0) {
-                    setProjectId(projs[0].id);
-                    setProjectTitle(projs[0].title);
-                    setProjectCode(projs[0].code);
-                }
-                setIsLoading(false);
-            }).catch(err => {
-                console.error('Failed to load add action setup data:', err);
-                setIsLoading(false);
-            });
+        if (!isOpened || !isAuthenticated) return;
+        let active = true;
+        const currentTenantId = activeTenant?.id;
+        setIsLoading(true);
+        Promise.all([
+            getProjects(activeWorkspace?.id),
+            getDepartments(),
+            getProfiles(currentTenantId)
+        ]).then(([projs, depts, profs]) => {
+            if (!active) return;
+            setProjects(projs);
+            setDepartments(depts);
+            setProfiles(profs);
+            const project = projs.find(item => item.id === defaultProjectId)
+                ?? projs[0];
+            if (project) {
+                setProjectId(project.id);
+                setProjectTitle(project.title);
+                setProjectCode(project.code);
+            }
+            setIsLoading(false);
+        }).catch(err => {
+            console.error('Failed to load add action setup data:', err);
+            if (active) setIsLoading(false);
+        });
 
-            // Reset form
-            setTitle('');
-            setActionType('review');
-            setPriority('medium');
-            setDueDate('');
-            setDueTime('14:00');
-            setDescription('');
-            setSelectedReviewers([]);
-            setModuleTarget('none');
-            setAttachments([]);
-            setLinkInput('');
-        }
-    }, [isOpened, isAuthenticated, activeTenant?.id, activeWorkspace?.id]);
+        // Reset form
+        setTitle('');
+        setProjects([]);
+        setDepartments([]);
+        setProfiles([]);
+        setProjectId('');
+        setProjectTitle('');
+        setProjectCode('');
+        setActionType('review');
+        setPriority('medium');
+        setDueDate('');
+        setDueTime('14:00');
+        setDescription('');
+        setSelectedReviewers([]);
+        setModuleTarget('none');
+        setAttachments([]);
+        setLinkInput('');
+        setShowLinkInput(false);
+        return () => { active = false; };
+    }, [isOpened, isAuthenticated, activeTenant?.id, activeWorkspace?.id, defaultProjectId]);
 
     // Attachments Handling
     const handlePickFile = async () => {
@@ -284,10 +297,12 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 id: `att-${Date.now()}`,
                 uri: url,
                 name: linkInput.trim(),
-                type: 'file'
+                type: 'file',
+                source: 'link'
             }
         ]);
         setLinkInput('');
+        setShowLinkInput(false);
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     };
 
@@ -297,17 +312,25 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
     };
 
     // Save action to Supabase
+    const showError = (title: string, message: string) => {
+        if (isWeb && typeof window !== 'undefined') {
+            window.alert(`${title}\n\n${message}`);
+        } else {
+            Alert.alert(title, message);
+        }
+    };
+
     const saveAction = async () => {
         if (!title.trim()) {
-            Alert.alert('Error', 'Please enter an action title');
+            showError('Error', 'Please enter an action title');
             return;
         }
         if (!projectId) {
-            Alert.alert('Pilih Proyek / Departemen', 'Silakan pilih proyek atau departemen terlebih dahulu sebelum melanjutkan.');
+            showError('Pilih Proyek / Departemen', 'Silakan pilih proyek atau departemen terlebih dahulu sebelum melanjutkan.');
             return;
         }
         if (!dueDate) {
-            Alert.alert('Error', 'Please select a deadline date');
+            showError('Error', 'Please select a deadline date');
             return;
         }
 
@@ -341,400 +364,457 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 onSave(createdAction);
             } else {
-                Alert.alert('Error', 'Failed to save action to server.');
+                showError('Error', 'Failed to save action to server.');
             }
         } catch (err: any) {
             console.error('Error saving action:', err);
-            Alert.alert('Error', err.message || 'An error occurred while saving.');
+            showError('Error', err.message || 'An error occurred while saving.');
         } finally {
             setIsSaving(false);
         }
     };
 
-    return (
-        <Modal visible={isOpened} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
-            <View style={styles.modalOverlay}>
-                <TouchableOpacity
-                    style={StyleSheet.absoluteFill}
-                    activeOpacity={1}
+    const modules = [
+        { id: 'finance', label: 'Finance', icon: 'card-outline' },
+        { id: 'resources', label: 'Resources', icon: 'cube-outline' },
+        { id: 'people', label: 'People', icon: 'people-outline' },
+        { id: 'clock', label: 'Clock', icon: 'time-outline' },
+        { id: 'report', label: 'Report', icon: 'document-text-outline' },
+        ...(isAdidayaTenant ? [{ id: 'crew', label: 'Crew', icon: 'construct-outline' }] : []),
+    ];
+    const selectedModule = modules.find(module => module.id === moduleTarget);
+    const selectModule = (module?: (typeof modules)[number]) => {
+        setModuleTarget(module ? module.id as Action['module'] : 'none');
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    };
+    const secondaryColor = isWeb ? textColor : '#FFFFFF';
+    const deleteButtonStyle = [styles.deleteCircle, {
+        backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.08)',
+    }];
+    const deleteIconColor = isDark ? '#FF6961' : '#C62828';
+    const fieldSurface = { backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth };
+
+    const linkEditor = (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: isWeb ? 8 : 0, marginBottom: isWeb ? 0 : 12 }}>
+            <TextInput
+                style={[styles.textInput, { flex: 1, fontSize: 14, color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
+                accessibilityLabel="Web link"
+                autoFocus={isWeb}
+                autoCapitalize="none"
+                onSubmitEditing={isWeb ? handleAddLink : undefined}
+                placeholder="Add web link..."
+                placeholderTextColor={placeholderColor}
+                value={linkInput}
+                onChangeText={setLinkInput}
+            />
+            <TouchableOpacity
+                onPress={handleAddLink}
+                style={[
+                    styles.addLinkButton,
+                    {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        backgroundColor: linkInput.trim() ? formaColor : formaTintBg,
+                        borderColor: linkInput.trim() ? formaColor : formaTintBorder,
+                        borderWidth: 1,
+                        paddingHorizontal: 16,
+                    }
+                ]}
+                disabled={!linkInput.trim()}
+            >
+                <Ionicons name="add" size={16} color={linkInput.trim() ? '#FFFFFF' : formaColor} />
+                <Text style={{ color: linkInput.trim() ? '#FFFFFF' : formaColor, fontWeight: '700', fontSize: 13.5 }}>Add Link</Text>
+            </TouchableOpacity>
+        </View>
+    );
+
+    const content = (
+        <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: 20, paddingBottom: Platform.OS === 'ios' ? 22 : 24 }}>
+            {/* Header */}
+            <View style={[styles.modalHeader, isEmbedded && { paddingBottom: 14 }]}>
+                <Text style={[styles.modalTitle, { color: textColor }]}>Add New Action</Text>
+                <HeaderCircleButton
+                    type="close"
                     onPress={onClose}
+                    isDark={isDark}
+                    size={32}
                 />
-                <View style={[styles.modalContent, { height: '92%', backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF' }]}>
-                    <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: 20, paddingBottom: Platform.OS === 'ios' ? 22 : 24 }}>
-                        {/* Header */}
-                        <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, { color: textColor }]}>Add New Action</Text>
-                            <HeaderCircleButton
-                                type="close"
-                                onPress={onClose}
-                                isDark={isDark}
-                                size={32}
+            </View>
+
+            {isLoading ? (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color="#0036F8" />
+                    <Text style={{ color: subtextColor, marginTop: 8, fontWeight: '500' }}>Fetching action configuration...</Text>
+                </View>
+            ) : (
+                <ScrollView
+                    style={{ flex: 1 }}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ paddingBottom: isWeb ? 16 : 80, paddingTop: 0 }}
+                >
+                    <View style={{ gap: isWeb ? 14 : 20, paddingTop: 12 }}>
+                        {/* Action Title */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor }]}>Action Title</Text>
+                            <TextInput
+                                style={[styles.textInput, { color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
+                                placeholder="What needs to be actioned?"
+                                placeholderTextColor={placeholderColor}
+                                value={title}
+                                onChangeText={setTitle}
                             />
                         </View>
 
-                        {isLoading ? (
-                            <View style={styles.loadingContainer}>
-                                <ActivityIndicator size="large" color="#007AFF" />
-                                <Text style={{ color: subtextColor, marginTop: 8, fontWeight: '500' }}>Fetching action configuration...</Text>
-                            </View>
-                        ) : (
-                            <ScrollView
-                                style={{ flex: 1 }}
-                                showsVerticalScrollIndicator={false}
-                                keyboardShouldPersistTaps="handled"
-                                contentContainerStyle={{ paddingBottom: 80, paddingTop: 0 }}
-                            >
-                                <View style={{ gap: 20, paddingTop: 12 }}>
-                                    {/* Action Title */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor }]}>Action Title</Text>
-                                        <TextInput
-                                            style={[styles.textInput, { color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
-                                            placeholder="What needs to be actioned?"
-                                            placeholderTextColor={placeholderColor}
-                                            value={title}
-                                            onChangeText={setTitle}
-                                        />
-                                    </View>
-
-                                    {/* Project / Department */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor }]}>Project / Department</Text>
-                                        <TouchableOpacity
-                                            onPress={() => setIsProjectPickerVisible(true)}
-                                            style={[styles.textInput, {
-                                                flexDirection: 'row',
-                                                alignItems: 'center',
-                                                justifyContent: 'space-between',
-                                                backgroundColor: fieldBg,
-                                                borderColor: fieldBorderColor,
-                                                borderWidth: fieldBorderWidth,
-                                            }]}
-                                        >
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                                <View style={[styles.projectBadge, { backgroundColor: '#007AFF', marginRight: 0 }]}>
-                                                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
-                                                        {projectCode || 'GEN'}
-                                                    </Text>
-                                                </View>
-                                                <Text style={{ color: projectTitle ? textColor : placeholderColor, fontSize: 15, fontWeight: projectTitle ? '500' : '400' }}>
-                                                    {projectTitle || 'Select Project or Department'}
-                                                </Text>
-                                            </View>
-                                            <Ionicons name="chevron-forward" size={18} color={subtextColor} />
-                                        </TouchableOpacity>
-                                    </View>
-
-                                    {/* Action Type */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 8 }]}>Action Type</Text>
-                                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                            {ACTION_TYPES.map(type => {
-                                                const isSelected = actionType === type.id;
-                                                return (
-                                                    <TouchableOpacity
-                                                        key={type.id}
-                                                        onPress={() => {
-                                                            setActionType(type.id);
-                                                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                        }}
-                                                        style={[
-                                                            styles.typePill,
-                                                            {
-                                                                backgroundColor: isSelected ? '#007AFF' : fieldBg,
-                                                                borderColor: isSelected ? '#007AFF' : fieldBorderColor,
-                                                                borderWidth: isSelected ? 1 : fieldBorderWidth,
-                                                            }
-                                                        ]}
-                                                    >
-                                                        <Text style={{ color: isSelected ? '#FFFFFF' : textColor, fontSize: 13, fontWeight: '600' }}>
-                                                            {type.label}
-                                                        </Text>
-                                                    </TouchableOpacity>
-                                                );
-                                            })}
-                                        </View>
-                                    </View>
-
-                                    {/* Priority */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor }]}>Priority</Text>
-                                        <SegmentedControl
-                                            fullWidth={true}
-                                            style={{
-                                                width: '100%',
-                                                backgroundColor: fieldBg,
-                                                borderColor: fieldBorderColor,
-                                                borderWidth: fieldBorderWidth,
-                                            }}
-                                            segments={[
-                                                { id: 'urgent', label: 'Urgent', icon: 'flame' },
-                                                { id: 'high', label: 'High', icon: 'arrow.up' },
-                                                { id: 'medium', label: 'Med', icon: 'equal' },
-                                                { id: 'low', label: 'Low', icon: 'arrow.down' },
-                                            ]}
-                                            activeSegment={priority}
-                                            onSegmentChange={(val) => setPriority(val as any)}
-                                        />
-                                    </View>
-
-                                    {/* Deadline */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor }]}>Deadline</Text>
-                                        <TouchableOpacity
-                                            onPress={() => setIsDatePickerVisible(true)}
-                                            style={[styles.textInput, {
-                                                flexDirection: 'row',
-                                                alignItems: 'center',
-                                                justifyContent: 'space-between',
-                                                backgroundColor: fieldBg,
-                                                borderColor: fieldBorderColor,
-                                                borderWidth: fieldBorderWidth,
-                                            }]}
-                                        >
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                                <Ionicons name="calendar-outline" size={18} color={subtextColor} />
-                                                <Text style={{ color: dueDate ? textColor : placeholderColor, fontSize: 15, fontWeight: dueDate ? '500' : '400' }}>
-                                                    {dueDate ? `${dueDate} at ${dueTime}` : "Select Deadline"}
-                                                </Text>
-                                            </View>
-                                            <Ionicons name="chevron-forward" size={18} color={subtextColor} />
-                                        </TouchableOpacity>
-                                    </View>
-
-                                    {/* Reviewers (Multi-Select Searchable) */}
-                                    <View style={styles.inputGroup}>
-                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 0 }]}>Reviewers</Text>
-                                            <TouchableOpacity 
-                                                onPress={() => setIsReviewersPickerVisible(true)} 
-                                                style={{ 
-                                                    flexDirection: 'row', 
-                                                    alignItems: 'center', 
-                                                    gap: 4, 
-                                                    paddingHorizontal: 12, 
-                                                    paddingVertical: 6, 
-                                                    borderRadius: 9999, 
-                                                    backgroundColor: formaColor 
-                                                }}
-                                            >
-                                                <Ionicons name="person-add" size={15} color="#FFFFFF" />
-                                                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Assign Reviewers</Text>
-                                            </TouchableOpacity>
-                                        </View>
-                                        {selectedReviewers.length > 0 && (
-                                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                                {selectedReviewers.map(reviewer => (
-                                                    <TouchableOpacity
-                                                        key={reviewer.id}
-                                                        onPress={() => {
-                                                            setSelectedReviewers(prev => prev.filter(r => r.id !== reviewer.id));
-                                                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                        }}
-                                                        style={[styles.avatarChip, { backgroundColor: '#007AFF', borderColor: 'transparent' }]}
-                                                    >
-                                                        <View style={[styles.miniAvatar, { backgroundColor: '#FFFFFF', borderColor: 'transparent', width: 20, height: 20 }]}>
-                                                            <Text style={[styles.miniAvatarText, { color: '#007AFF', fontSize: 7 }]}>
-                                                                {((reviewer.name || 'Staff').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase())}
-                                                            </Text>
-                                                        </View>
-                                                        <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>{reviewer.name}</Text>
-                                                        <Ionicons name="close-circle" size={15} color="rgba(255,255,255,0.85)" />
-                                                    </TouchableOpacity>
-                                                ))}
-                                            </View>
-                                        )}
-                                    </View>
-
-                                    {/* Linked Module */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 10 }]}>Link to Module (Optional)</Text>
-                                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                                            {[
-                                                { id: 'finance', label: 'Finance', icon: 'card-outline' },
-                                                { id: 'resources', label: 'Resources', icon: 'cube-outline' },
-                                                { id: 'people', label: 'People', icon: 'people-outline' },
-                                                { id: 'clock', label: 'Clock', icon: 'time-outline' },
-                                                { id: 'report', label: 'Report', icon: 'document-text-outline' },
-                                                ...(isAdidayaTenant ? [{ id: 'crew', label: 'Crew', icon: 'construct-outline' }] : [])
-                                            ].map(module => {
-                                                const isSelected = moduleTarget === module.id;
-                                                return (
-                                                    <TouchableOpacity
-                                                        key={module.id}
-                                                        onPress={() => {
-                                                            setModuleTarget(isSelected ? 'none' : module.id as any);
-                                                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                        }}
-                                                        style={[
-                                                            styles.modulePill,
-                                                            {
-                                                                backgroundColor: isSelected ? '#007AFF' : fieldBg,
-                                                                borderColor: isSelected ? '#007AFF' : fieldBorderColor,
-                                                                borderWidth: isSelected ? 1 : fieldBorderWidth,
-                                                            }
-                                                        ]}
-                                                    >
-                                                        <Ionicons name={module.icon as any} size={16} color={isSelected ? '#FFFFFF' : textColor} />
-                                                        <Text style={[styles.modulePillLabel, { color: isSelected ? '#FFFFFF' : textColor }]}>{module.label}</Text>
-                                                        {isSelected && (
-                                                            <Ionicons name="checkmark" size={14} color="#FFFFFF" style={{ marginLeft: 2 }} />
-                                                        )}
-                                                    </TouchableOpacity>
-                                                );
-                                            })}
-                                        </View>
-                                    </View>
-
-                                    {/* Attachments Section */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 8 }]}>Attachments (Links / Files)</Text>
-                                        
-                                        {/* List existing attachments */}
-                                        <View style={{ gap: 8, marginBottom: 12 }}>
-                                            {attachments.map(att => {
-                                                const isLink = att.uri.startsWith('http');
-                                                return (
-                                                    <View key={att.id} style={[styles.attachmentRow, { backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}>
-                                                        <Ionicons name={isLink ? "link" : (att.type === 'image' ? "image-outline" : "document-text-outline")} size={18} color={textColor} />
-                                                        <Text style={{ color: textColor, flex: 1, fontSize: 14 }} numberOfLines={1}>
-                                                            {att.name}
-                                                        </Text>
-                                                        <TouchableOpacity 
-                                                            onPress={() => handleRemoveAttachment(att.id)} 
-                                                            style={{
-                                                                width: 32,
-                                                                height: 32,
-                                                                borderRadius: 16,
-                                                                backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.08)',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center'
-                                                            }}
-                                                        >
-                                                            <Ionicons name="trash-outline" size={16} color="#FF3B30" />
-                                                        </TouchableOpacity>
-                                                    </View>
-                                                );
-                                            })}
-                                        </View>
-
-                                        {/* Input fields to add Link or pick File */}
-                                        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-                                            <TextInput
-                                                style={[styles.textInput, { flex: 1, fontSize: 14, color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
-                                                placeholder="Add web link..."
-                                                placeholderTextColor={placeholderColor}
-                                                value={linkInput}
-                                                onChangeText={setLinkInput}
-                                            />
-                                            <TouchableOpacity 
-                                                onPress={handleAddLink}
-                                                style={[
-                                                    styles.addLinkButton, 
-                                                    { 
-                                                        flexDirection: 'row',
-                                                        alignItems: 'center',
-                                                        gap: 4,
-                                                        backgroundColor: linkInput.trim() ? formaColor : formaTintBg, 
-                                                        borderColor: linkInput.trim() ? formaColor : formaTintBorder, 
-                                                        borderWidth: 1,
-                                                        paddingHorizontal: 16,
-                                                    }
-                                                ]}
-                                                disabled={!linkInput.trim()}
-                                            >
-                                                <Ionicons name="add" size={16} color={linkInput.trim() ? '#FFFFFF' : formaColor} />
-                                                <Text style={{ color: linkInput.trim() ? '#FFFFFF' : formaColor, fontWeight: '700', fontSize: 13.5 }}>Add Link</Text>
-                                            </TouchableOpacity>
-                                        </View>
-
-                                        <View style={{ flexDirection: 'row', gap: 10 }}>
-                                            <TouchableOpacity 
-                                                onPress={handlePickImage} 
-                                                style={[
-                                                    styles.mediaButton, 
-                                                    { 
-                                                        backgroundColor: formaTintBg, 
-                                                        borderColor: formaTintBorder, 
-                                                        borderWidth: 1 
-                                                    }
-                                                ]}
-                                                disabled={isUploading}
-                                            >
-                                                <Ionicons name="image-outline" size={17} color={formaColor} />
-                                                <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>Pick Photo</Text>
-                                            </TouchableOpacity>
-
-                                            <TouchableOpacity 
-                                                onPress={handlePickFile} 
-                                                style={[
-                                                    styles.mediaButton, 
-                                                    { 
-                                                        backgroundColor: formaTintBg, 
-                                                        borderColor: formaTintBorder, 
-                                                        borderWidth: 1 
-                                                    }
-                                                ]}
-                                                disabled={isUploading}
-                                            >
-                                                <Ionicons name="document-attach-outline" size={17} color={formaColor} />
-                                                <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>Upload File</Text>
-                                            </TouchableOpacity>
-                                        </View>
-
-                                        {isUploading && (
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
-                                                <ActivityIndicator size="small" color="#007AFF" />
-                                                <Text style={{ color: subtextColor, fontSize: 12, fontWeight: '500' }}>Uploading attachment...</Text>
-                                            </View>
-                                        )}
-                                    </View>
-
-                                    {/* Notes / Description */}
-                                    <View style={styles.inputGroup}>
-                                        <Text style={[styles.inputLabel, { color: subtextColor }]}>Notes / Description</Text>
-                                        <TextInput
-                                            style={[styles.textArea, { color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
-                                            placeholder="Specify action descriptions or guidelines..."
-                                            placeholderTextColor={placeholderColor}
-                                            multiline
-                                            numberOfLines={4}
-                                            value={description}
-                                            onChangeText={setDescription}
-                                        />
-                                    </View>
-                                </View>
-                              </ScrollView>
-                        )}
-
-                        {/* Footer Action */}
-                        <View style={[styles.modalActionsSection, { marginTop: 'auto', paddingTop: 16 }]}>
+                        {/* Project / Department */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor }]}>Project / Department</Text>
                             <TouchableOpacity
-                                style={[
-                                    styles.primaryButton,
-                                    {
-                                        backgroundColor: FormaBlue[700],
-                                        opacity: (isSaving || isUploading) ? 0.6 : 1,
-                                    }
-                                ]}
-                                onPress={saveAction}
-                                disabled={isSaving || isUploading}
-                                activeOpacity={0.8}
+                                onPress={() => setIsProjectPickerVisible(true)}
+                                style={[styles.textInput, {
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    backgroundColor: fieldBg,
+                                    borderColor: fieldBorderColor,
+                                    borderWidth: fieldBorderWidth,
+                                }]}
                             >
-                                {isSaving ? (
-                                    <ActivityIndicator size="small" color="#FFFFFF" />
-                                ) : (
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                        <Ionicons name="add" size={20} color="#FFFFFF" />
-                                        <Text style={styles.primaryButtonText}>Create Action</Text>
-                                    </View>
-                                )}
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                                    {!!projectCode && (
+                                        <View style={[styles.projectBadge, { backgroundColor: '#0036F8', marginRight: 0 }]}>
+                                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                                                {projectCode}
+                                            </Text>
+                                        </View>
+                                    )}
+                                    <Text style={{ color: projectTitle ? textColor : placeholderColor, fontSize: 15, fontWeight: projectTitle ? '500' : '400', flexShrink: 1 }} numberOfLines={1}>
+                                        {projectTitle || 'Select Project or Department'}
+                                    </Text>
+                                </View>
+                                <Ionicons name={isWeb ? "chevron-down" : "chevron-forward"} size={18} color={subtextColor} />
                             </TouchableOpacity>
                         </View>
-                    </View>
-                </View>
-            </View>
 
+                        {/* Action Type */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 8 }]}>Action Type</Text>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                                {ACTION_TYPES.map(type => {
+                                    const isSelected = actionType === type.id;
+                                    return (
+                                        <TouchableOpacity
+                                            key={type.id}
+                                            onPress={() => {
+                                                setActionType(type.id);
+                                                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                            }}
+                                            style={[
+                                                styles.typePill,
+                                                {
+                                                    backgroundColor: isSelected ? (isWeb ? formaColor : '#0036F8') : fieldBg,
+                                                    borderColor: isSelected ? (isWeb ? formaColor : '#0036F8') : fieldBorderColor,
+                                                    borderWidth: isSelected ? 1 : fieldBorderWidth,
+                                                }
+                                            ]}
+                                        >
+                                            <Text style={{ color: isSelected ? '#FFFFFF' : textColor, fontSize: 13, fontWeight: '600' }}>
+                                                {type.label}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
+                        </View>
+
+                        {/* Priority */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor }]}>Priority</Text>
+                            <SegmentedControl
+                                fullWidth={true}
+                                style={{
+                                    width: '100%',
+                                    backgroundColor: fieldBg,
+                                    borderColor: fieldBorderColor,
+                                    borderWidth: fieldBorderWidth,
+                                }}
+                                segments={[
+                                    { id: 'urgent', label: 'Urgent', icon: 'flame' },
+                                    { id: 'high', label: 'High', icon: 'arrow.up' },
+                                    { id: 'medium', label: 'Med', icon: 'equal' },
+                                    { id: 'low', label: 'Low', icon: 'arrow.down' },
+                                ]}
+                                activeSegment={priority}
+                                onSegmentChange={(val) => setPriority(val as any)}
+                            />
+                        </View>
+
+                        {/* Deadline */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor }]}>Deadline</Text>
+                            <TouchableOpacity
+                                onPress={() => setIsDatePickerVisible(true)}
+                                style={[styles.textInput, {
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    backgroundColor: fieldBg,
+                                    borderColor: fieldBorderColor,
+                                    borderWidth: fieldBorderWidth,
+                                }]}
+                            >
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                    <Ionicons name="calendar-outline" size={18} color={subtextColor} />
+                                    <Text style={{ color: dueDate ? textColor : placeholderColor, fontSize: 15, fontWeight: dueDate ? '500' : '400' }}>
+                                        {dueDate ? `${dueDate} at ${dueTime}` : "Select Deadline"}
+                                    </Text>
+                                </View>
+                                <Ionicons name="chevron-forward" size={18} color={subtextColor} />
+                            </TouchableOpacity>
+                        </View>
+
+                        {/* Reviewers */}
+                        <View style={styles.inputGroup}>
+                            {isWeb && <Text style={[styles.inputLabel, { color: subtextColor }]}>Reviewers</Text>}
+                            <View style={isWeb ? [styles.webTaskSectionBox, styles.webAssigneeBox, fieldSurface] : undefined}>
+                                <View style={isWeb ? styles.webAssigneeActions : { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                    {!isWeb && <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 0 }]}>Reviewers</Text>}
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        accessibilityLabel="Manage reviewers"
+                                        onPress={() => setIsReviewersPickerVisible(true)}
+                                        style={{
+                                            flexDirection: 'row',
+                                            alignItems: 'center',
+                                            gap: 4,
+                                            paddingHorizontal: 12,
+                                            paddingVertical: 6,
+                                            borderRadius: 9999,
+                                            backgroundColor: formaColor
+                                        }}
+                                    >
+                                        <Ionicons name="person-add" size={15} color="#FFFFFF" />
+                                        <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>{isWeb && selectedReviewers.length ? 'Edit' : 'Assign Reviewers'}</Text>
+                                    </TouchableOpacity>
+                                </View>
+                                {selectedReviewers.length > 0 && (
+                                    <View style={[styles.assigneeChips, isWeb && styles.webAssigneeChips]}>
+                                        {selectedReviewers.map(member => (
+                                            <TouchableOpacity
+                                                key={member.id}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Remove ${member.name}`}
+                                                onPress={() => {
+                                                    setSelectedReviewers(prev => prev.filter(item => item.id !== member.id));
+                                                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                                }}
+                                                style={[
+                                                    styles.avatarChip,
+                                                    {
+                                                        backgroundColor: isWeb ? fieldBg : '#0036F8',
+                                                        borderColor: isWeb ? fieldBorderColor : 'transparent'
+                                                    }
+                                                ]}
+                                            >
+                                                <View style={[styles.miniAvatar, { backgroundColor: '#FFFFFF', borderColor: 'transparent', width: 20, height: 20 }]}>
+                                                    <Text style={[styles.miniAvatarText, { color: '#0036F8', fontSize: 7 }]}>
+                                                        {((member.name || 'Staff').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase())}
+                                                    </Text>
+                                                </View>
+                                                <Text numberOfLines={1} style={{ flexShrink: 1, color: secondaryColor, fontSize: 13, fontWeight: '600' }}>{member.name}</Text>
+                                                <Ionicons name="close-circle" size={15} color={isWeb ? subtextColor : 'rgba(255,255,255,0.85)'} />
+                                            </TouchableOpacity>
+                                        ))}
+                                    </View>
+                                )}
+                            </View>
+                        </View>
+
+                        {/* Linked Module */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 10 }]}>Link to Module (Optional)</Text>
+                            {isWeb ? (
+                                <PlatformContextMenu
+                                    dropdownMenuMode
+                                    title="Select module"
+                                    actions={[
+                                        ...modules.map(module => ({ title: module.label })),
+                                        ...(selectedModule ? [{ title: 'Remove module link' }] : []),
+                                    ]}
+                                    onPress={({ nativeEvent: { index } }) => selectModule(modules[index])}
+                                >
+                                    <View style={[styles.webDisclosureField, fieldSurface]}>
+                                        <Text style={{ flex: 1, color: selectedModule ? textColor : placeholderColor }}>
+                                            {selectedModule?.label || 'Select module'}
+                                        </Text>
+                                        <Ionicons name="chevron-down" size={16} color={subtextColor} />
+                                    </View>
+                                </PlatformContextMenu>
+                            ) : (
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                                    {modules.map(module => {
+                                        const isSelected = moduleTarget === module.id;
+                                        return (
+                                            <TouchableOpacity
+                                                key={module.id}
+                                                onPress={() => selectModule(isSelected ? undefined : module)}
+                                                style={[
+                                                    styles.modulePill,
+                                                    {
+                                                        backgroundColor: isSelected ? '#0036F8' : fieldBg,
+                                                        borderColor: isSelected ? '#0036F8' : fieldBorderColor,
+                                                        borderWidth: isSelected ? 1 : fieldBorderWidth,
+                                                    }
+                                                ]}
+                                            >
+                                                <Ionicons name={module.icon as any} size={16} color={isSelected ? '#FFFFFF' : textColor} />
+                                                <Text style={[styles.modulePillLabel, { color: isSelected ? '#FFFFFF' : textColor }]}>{module.label}</Text>
+                                                {isSelected && (
+                                                    <Ionicons name="checkmark" size={14} color="#FFFFFF" style={{ marginLeft: 2 }} />
+                                                )}
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </View>
+                            )}
+                        </View>
+
+                        {/* Attachments Section */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor, marginBottom: 8 }]}>{isWeb ? 'Attachments' : 'Attachments (Links / Files)'}</Text>
+
+                            {/* List existing attachments */}
+                            <View style={{ gap: 8, marginBottom: !isWeb || attachments.length ? 8 : 0 }}>
+                                {attachments.map(att => {
+                                    const icon = att.source === 'link'
+                                        ? 'link-outline'
+                                        : att.type === 'image' ? 'image-outline' : 'document-attach-outline';
+                                    return (
+                                        <View key={att.id} style={[styles.attachmentRow, { backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}>
+                                            <Ionicons name={icon} size={18} color={textColor} />
+                                            <Text style={{ color: textColor, flex: 1, fontSize: 14 }} numberOfLines={1}>
+                                                {att.name}
+                                            </Text>
+                                            <TouchableOpacity 
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Remove attachment ${att.name}`}
+                                                onPress={() => handleRemoveAttachment(att.id)}
+                                                style={deleteButtonStyle}
+                                            >
+                                                <Ionicons name="trash-outline" size={16} color={deleteIconColor} />
+                                            </TouchableOpacity>
+                                        </View>
+                                    );
+                                })}
+                            </View>
+
+                            {!isWeb && linkEditor}
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                                {isWeb && (
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        accessibilityState={{ expanded: showLinkInput }}
+                                        onPress={() => setShowLinkInput(open => !open)}
+                                        style={[
+                                            styles.mediaButton,
+                                            {
+                                                backgroundColor: showLinkInput ? formaColor : formaTintBg,
+                                                borderColor: showLinkInput ? formaColor : formaTintBorder,
+                                            },
+                                        ]}
+                                    >
+                                        <Ionicons name="link-outline" size={17} color={showLinkInput ? '#FFFFFF' : formaColor} />
+                                        <Text style={{ color: showLinkInput ? '#FFFFFF' : formaColor, fontSize: 13, fontWeight: '600' }}>Link</Text>
+                                    </TouchableOpacity>
+                                )}
+                                <TouchableOpacity
+                                    onPress={handlePickImage}
+                                    style={[
+                                        styles.mediaButton,
+                                        {
+                                            backgroundColor: formaTintBg,
+                                            borderColor: formaTintBorder,
+                                            borderWidth: 1
+                                        }
+                                    ]}
+                                    disabled={isUploading}
+                                >
+                                    <Ionicons name="image-outline" size={17} color={formaColor} />
+                                    <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>{isWeb ? 'Photo' : 'Pick Photo'}</Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    onPress={handlePickFile}
+                                    style={[
+                                        styles.mediaButton,
+                                        {
+                                            backgroundColor: formaTintBg,
+                                            borderColor: formaTintBorder,
+                                            borderWidth: 1
+                                        }
+                                    ]}
+                                    disabled={isUploading}
+                                >
+                                    <Ionicons name="document-attach-outline" size={17} color={formaColor} />
+                                    <Text style={{ color: formaColor, fontSize: 13, fontWeight: '600' }}>{isWeb ? 'File' : 'Upload File'}</Text>
+                                </TouchableOpacity>
+                            </View>
+                            {isWeb && showLinkInput && linkEditor}
+
+                            {isUploading && (
+                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
+                                    <ActivityIndicator size="small" color="#0036F8" />
+                                    <Text style={{ color: subtextColor, fontSize: 12, fontWeight: '500' }}>Uploading attachment...</Text>
+                                </View>
+                            )}
+                        </View>
+
+                        {/* Notes / Description */}
+                        <View style={styles.inputGroup}>
+                            <Text style={[styles.inputLabel, { color: subtextColor }]}>Notes / Description</Text>
+                            <TextInput
+                                style={[styles.textArea, { color: textColor, backgroundColor: fieldBg, borderColor: fieldBorderColor, borderWidth: fieldBorderWidth }]}
+                                placeholder="Specify action descriptions or guidelines..."
+                                placeholderTextColor={placeholderColor}
+                                multiline
+                                numberOfLines={4}
+                                value={description}
+                                onChangeText={setDescription}
+                            />
+                        </View>
+                    </View>
+                  </ScrollView>
+            )}
+
+            {/* Footer Action */}
+            <View style={[styles.modalActionsSection, { marginTop: 'auto', paddingTop: 16 }]}>
+                <TouchableOpacity
+                    style={[
+                        styles.primaryButton,
+                        {
+                            backgroundColor: FormaBlue[700],
+                            opacity: (isSaving || isUploading) ? 0.6 : 1,
+                        }
+                    ]}
+                    onPress={saveAction}
+                    disabled={isSaving || isUploading}
+                    activeOpacity={0.8}
+                >
+                    {isSaving ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Ionicons name="add" size={20} color="#FFFFFF" />
+                            <Text style={styles.primaryButtonText}>Create Action</Text>
+                        </View>
+                    )}
+                </TouchableOpacity>
+            </View>
+        </View>
+    );
+    const pickers = (
+        <>
             {/* Pickers */}
             <SearchablePicker
                 visible={isProjectPickerVisible}
@@ -743,7 +823,7 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 sections={[
                     {
                         title: 'Projects',
-                        data: projects.map(p => ({ id: p.id, label: p.title, sublabel: p.code || 'PRJ' }))
+                        data: projects.map(p => ({ id: p.id, label: p.title, sublabel: p.code || undefined }))
                     },
                     {
                         title: 'Departments',
@@ -762,6 +842,7 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 visible={isReviewersPickerVisible}
                 onClose={() => setIsReviewersPickerVisible(false)}
                 title="Select Reviewers"
+                tintColor={isWeb ? formaColor : undefined}
                 items={profiles.map(m => ({ id: m.id, label: m.name }))}
                 selectedIds={selectedReviewers.map(r => r.id)}
                 emptyTitle="No reviewers found"
@@ -785,11 +866,79 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                     if (time) setDueTime(time);
                 }}
             />
+        </>
+    );
+
+    if (isEmbedded) {
+        return isOpened ? <>{content}{pickers}</> : null;
+    }
+
+    return (
+        <Modal
+            visible={isOpened}
+            animationType="slide"
+            transparent
+            statusBarTranslucent
+            navigationBarTranslucent={Platform.OS === 'android'}
+            onRequestClose={onClose}
+        >
+            <View style={styles.modalOverlay}>
+                <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+                <View style={[styles.modalContent, { height: '92%', backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF' }]}>
+                    {content}
+                </View>
+            </View>
+            {pickers}
         </Modal>
     );
 };
 
 const styles = StyleSheet.create({
+    deleteCircle: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    webDisclosureField: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        minHeight: 44,
+        paddingHorizontal: 14,
+        borderRadius: 22,
+    },
+
+    webAssigneeChips: {
+        flex: 1,
+        minWidth: 0,
+    },
+
+    assigneeChips: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+
+    webAssigneeActions: {
+        flexShrink: 0,
+    },
+
+    webAssigneeBox: {
+        flexDirection: 'row-reverse',
+        alignItems: 'flex-start',
+    },
+
+    webTaskSectionBox: {
+        minHeight: 48,
+        borderRadius: 20,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        gap: 8,
+    },
+
     modalOverlay: {
         flex: 1,
         backgroundColor: 'rgba(0,0,0,0.4)',
@@ -873,6 +1022,7 @@ const styles = StyleSheet.create({
         textAlignVertical: 'top',
     },
     avatarChip: {
+        maxWidth: '100%',
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 10,
