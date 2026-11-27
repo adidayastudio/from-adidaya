@@ -504,7 +504,7 @@ export default function HomeScreen() {
                 isOpened={clockPhoto !== null}
                 onClose={() => setClockPhoto(null)}
                 imageUrl={clockPhoto?.url ?? null}
-                title={clockPhoto?.type === 'OUT' ? 'Foto Clock Out' : 'Foto Clock In'}
+                title={clockPhoto?.type === 'OUT' ? 'Clock Out Photo' : 'Clock In Photo'}
             />
 
             <SwiftUINotificationsSheet
