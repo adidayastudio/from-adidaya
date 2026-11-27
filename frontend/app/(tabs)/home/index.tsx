@@ -22,7 +22,8 @@ import { useUserContext } from '@/context/UserProvider';
 import { useTenantContext } from '@/context/TenantContext';
 import { FormaLogo } from '@/components/ui/FormaLogo';
 import { PlatformIcon } from '@/components/ui/PlatformIcon';
-import { clockAction } from '@/lib/api/attendance';
+import { SwiftUIImagePreviewSheet } from '@/components/crew/SwiftUIImagePreviewSheet';
+import { clockAction, fetchAttendanceRecords } from '@/lib/api/attendance';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PillButton } from '@/components/ui/PillButton';
 import { supabase } from '@/lib/supabase';
@@ -70,10 +71,33 @@ export default function HomeScreen() {
     const latestSession = todaySessions[todaySessions.length - 1];
     
     const clockInTime = firstSession ? new Date(firstSession.clockIn) : null;
+    const clockOutTime = isClockedIn ? null : latestSession?.clockOut;
     const locationCode = latestSession ? (latestSession.locationCode || latestSession.remoteMode) : undefined;
     
     const [isProcessing, setIsProcessing] = useState(false);
     const [showClockModal, setShowClockModal] = useState(false);
+    const [clockPhoto, setClockPhoto] = useState<{ url: string; type: 'IN' | 'OUT' } | null>(null);
+
+    const viewClockPhoto = async (type: 'IN' | 'OUT') => {
+        const session = type === 'IN' ? firstSession : latestSession;
+        if (!user || !session || (type === 'OUT' && !clockOutTime)) return;
+
+        try {
+            let url = type === 'IN' ? session.photoUrl : undefined;
+            if (!url) {
+                const [record] = await fetchAttendanceRecords(user.id, session.date, session.date);
+                url = type === 'IN' ? record?.checkInPhotoUrl : record?.checkOutPhotoUrl;
+            }
+            if (url) {
+                setClockPhoto({ url, type });
+            } else {
+                Alert.alert('Foto absensi belum tersedia');
+            }
+        } catch {
+            Alert.alert('Foto absensi gagal dimuat', 'Coba lagi.');
+        }
+    };
+
     const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
 
@@ -387,6 +411,8 @@ export default function HomeScreen() {
                                                 variant="card"
                                                 isClockedIn={isClockedIn}
                                                 clockInTime={clockInTime}
+                                                clockOutTime={clockOutTime}
+                                                onViewPhoto={viewClockPhoto}
                                                 locationCode={locationCode}
                                                 onToggle={() => { if (!isProcessing) setShowClockModal(true); }}
                                             />
@@ -423,6 +449,8 @@ export default function HomeScreen() {
                     <QuickActionClock
                         isClockedIn={isClockedIn}
                         clockInTime={clockInTime}
+                        clockOutTime={clockOutTime}
+                        onViewPhoto={viewClockPhoto}
                         locationCode={locationCode}
                         onToggle={() => {
                             if (isProcessing) return;
@@ -471,6 +499,13 @@ export default function HomeScreen() {
                     onCancel={() => setShowClockModal(false)}
                 />
             )}
+
+            <SwiftUIImagePreviewSheet
+                isOpened={clockPhoto !== null}
+                onClose={() => setClockPhoto(null)}
+                imageUrl={clockPhoto?.url ?? null}
+                title={clockPhoto?.type === 'OUT' ? 'Foto Clock Out' : 'Foto Clock In'}
+            />
 
             <SwiftUINotificationsSheet
                 isOpened={isNotificationsOpen}

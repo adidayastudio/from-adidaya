@@ -20,11 +20,13 @@ import { parseIsoDate } from '@/lib/work-hours-utils';
 interface QuickActionClockProps {
     isClockedIn: boolean;
     clockInTime?: Date | string | null;
+    clockOutTime?: string | null;
+    onViewPhoto?: (type: 'IN' | 'OUT') => void;
     locationCode?: string;
     onToggle: () => void;
 }
 
-export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onToggle }: QuickActionClockProps) {
+export function QuickActionClock({ isClockedIn, clockInTime, clockOutTime, onViewPhoto, locationCode, onToggle }: QuickActionClockProps) {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
 
@@ -65,21 +67,20 @@ export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onTog
         return `${h}.${m}`;
     };
 
-    const getTargetTime = (start: Date) => {
-        const target = new Date(start.getTime());
-        const day = start.getDay();
-        if (day === 6) target.setHours(target.getHours() + 5);
-        else target.setHours(target.getHours() + 8);
-        return target;
-    };
-
     const handleToggle = () => {
         Haptics.impactAsync(isClockedIn ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Medium);
         onToggle();
     };
 
     const startedAt = parsedClockIn ? formatTimeSimple(parsedClockIn) : '--.--';
-    const targetAt = parsedClockIn ? formatTimeSimple(getTargetTime(parsedClockIn)) : '--.--';
+    const actualOut = parseIsoDate(clockOutTime);
+    const displayedOut = actualOut ?? (isClockedIn && parsedClockIn
+        ? new Date(parsedClockIn.getTime() + 9 * 60 * 60 * 1000)
+        : null);
+    const outAt = displayedOut ? formatTimeSimple(displayedOut) : '--.--';
+    const displayElapsed = actualOut && clockInTimestamp !== null
+        ? Math.max(0, Math.floor((actualOut.getTime() - clockInTimestamp) / 1000))
+        : elapsed;
 
     return (
         <View style={{ width: '100%', maxWidth: 480, height: 72, alignSelf: 'center' }}>
@@ -103,7 +104,7 @@ export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onTog
                         <VStack alignment="leading" spacing={2}>
                             <HStack alignment="center" spacing={8}>
                                 <SwiftUIText weight="bold" size={24} color={isDark ? '#FFFFFF' : '#1C1C1E'}>
-                                    {formatElapsed(elapsed)}
+                                    {formatElapsed(displayElapsed)}
                                 </SwiftUIText>
                                 
                                 {isClockedIn && locationCode && (
@@ -122,21 +123,25 @@ export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onTog
                             
                             {/* Times row */}
                             <HStack alignment="center" spacing={6}>
-                                <HStack alignment="center" spacing={3}>
-                                    <Image systemName="arrow.up.forward" size={9} color={isDark ? '#A1A1A6' : '#8E8E93'} />
-                                    <SwiftUIText size={11} weight="semibold" color={isDark ? '#FFFFFF' : '#1C1C1E'}>
-                                        {startedAt}
-                                    </SwiftUIText>
-                                </HStack>
-                                
-                                <SwiftUIText size={10} color={isDark ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.15)'}>|</SwiftUIText>
-                                
-                                <HStack alignment="center" spacing={3}>
-                                    <Image systemName="arrow.down.forward" size={9} color={isDark ? '#A1A1A6' : '#8E8E93'} />
-                                    <SwiftUIText size={11} weight="semibold" color={isDark ? '#FFFFFF' : '#1C1C1E'}>
-                                        {targetAt}
-                                    </SwiftUIText>
-                                </HStack>
+                                {(['IN', 'OUT'] as const).map(type => {
+                                    const canView = Boolean(onViewPhoto && (type === 'IN' ? parsedClockIn : actualOut));
+                                    const label = type === 'IN' ? 'IN' : actualOut || !isClockedIn ? 'OUT' : 'TARGET';
+                                    return (
+                                        <Button
+                                            key={type}
+                                            onPress={canView ? () => onViewPhoto?.(type) : undefined}
+                                            modifiers={[buttonStyle('plain')]}
+                                        >
+                                            <HStack alignment="center" spacing={3}>
+                                                <SwiftUIText size={9} weight="bold" color={isDark ? '#A1A1A6' : '#64748B'}>{label}</SwiftUIText>
+                                                <SwiftUIText size={11} weight="semibold" color={isDark ? '#FFFFFF' : '#1C1C1E'}>
+                                                    {type === 'IN' ? startedAt : outAt}
+                                                </SwiftUIText>
+                                                {canView && <Image systemName="camera" size={9} color={isDark ? '#A1A1A6' : '#64748B'} />}
+                                            </HStack>
+                                        </Button>
+                                    );
+                                })}
                             </HStack>
                         </VStack>
                     </HStack>
