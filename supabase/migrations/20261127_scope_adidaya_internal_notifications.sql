@@ -14,7 +14,6 @@ AS $$
           OR regexp_replace(
               lower(coalesce(
                   (SELECT nullif(btrim(ur.role::text), '') FROM public.user_roles ur WHERE ur.user_id = p.id),
-                  nullif(btrim(p.role::text), ''),
                   member.role
               )),
               '[[:space:]_-]+', '', 'g'
