@@ -185,6 +185,21 @@ export async function addLocalNotification(
         const userId = userData?.user?.id || null;
         
         let recipientIds = targetUserIds;
+        if (APP_MODE === "adidaya" && notification.category === "crew") {
+            if (!userId) return null;
+            if (!recipientIds) {
+                // The database already sends these crew request alerts.
+                if (["create_request", "approve_request", "reject_request"].includes(notification.action || "")) return null;
+
+                const { data, error } = await supabase.rpc("adidaya_internal_notification_recipients");
+                if (error) throw error;
+                recipientIds = (data || []).map((row: { user_id: string }) => row.user_id)
+                    .filter((id: string) => id !== userId);
+            }
+            recipientIds = [...new Set(recipientIds.filter(Boolean))];
+            if (recipientIds.length === 0) return null;
+        }
+
         if (!recipientIds || recipientIds.length === 0) {
             if (notification.category === "finance" || notification.action === "approval") {
                 const admins = await fetchAdmins();

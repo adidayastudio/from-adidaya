@@ -126,6 +126,35 @@ test('Forma broadcasts and browser schedulers cannot write Adidaya notifications
  await api.checkAndTriggerSchedulers('workspace');
 });
 
+test('Adidaya crew notifications never fall back to a broadcast', async () => {
+  const inserted = [];
+  let recipientLookups = 0;
+  let recipients = ['actor', 'reviewer'];
+  const client = {
+    auth: { getUser: async () => ({ data: { user: { id: 'actor' } } }) },
+    rpc: async name => {
+      assert.equal(name, 'adidaya_internal_notification_recipients');
+      recipientLookups++;
+      return { data: recipients.map(user_id => ({ user_id })) };
+    },
+    from(table) {
+      assert.equal(table, 'notifications');
+      return { insert(rows) { inserted.push(...rows.map(row => row.user_id)); return { select: async () => ({ data: [] }) }; } };
+    },
+  };
+  const api = load('lib/api/notifications.ts', { '../supabase': { APP_MODE: 'adidaya', supabase: client }, '@react-native-async-storage/async-storage': storage, './crew': {}, 'date-fns': { format() {} } });
+  const notice = { text: 'Internal update', category: 'crew', user: 'Actor' };
+  await api.addLocalNotification({ ...notice, module: 'Daily Log', action: 'save_daily_log' });
+  await api.addLocalNotification({ ...notice, module: 'Attendance', action: 'submit' });
+  await api.addLocalNotification({ ...notice, module: 'Attendance', action: 'approved' }, ['requester']);
+  await api.addLocalNotification({ ...notice, module: 'Crew', action: 'create_request' });
+  await api.addLocalNotification(notice, []);
+  recipients = [];
+  await api.addLocalNotification({ ...notice, module: 'Crew', action: 'create_assignment' });
+  assert.equal(recipientLookups, 3);
+  assert.deepEqual(inserted, ['reviewer', 'reviewer', 'requester']);
+});
+
 test('Reports read Adidaya project_reports with pagination and preserve content', async () => {
  const calls = []; let page = 0;
  const client = { from(table) { calls.push(table); const q = { select() { return q; }, order() { return q; }, range(a, b) { calls.push([a,b]); return Promise.resolve({ data: page++ === 0 ? Array.from({ length: 500 }, (_, id) => ({ id })) : [{ id: 'last' }], error: null }); } }; return q; } };
