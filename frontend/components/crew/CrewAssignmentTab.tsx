@@ -195,7 +195,7 @@ export function CrewAssignmentTab({
     }, [assignments, projects, search, selectedProjectFilter, selectedStatusFilter, selectedRole, selectedMonth]);
 
     const handleExportAssignment = async () => {
-        if (!Print || !Sharing) {
+        if (!onViewDocument && (!Print || !Sharing)) {
             alert('Export module is not available on this device.');
             return;
         }

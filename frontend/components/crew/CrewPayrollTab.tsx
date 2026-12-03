@@ -341,7 +341,7 @@ export function CrewPayrollTab({
     };
 
     const handleExport = async () => {
-        if (!Print || !Sharing) {
+        if (!onViewDocument && (!Print || !Sharing)) {
             Alert.alert('Error', 'Export module is not available on this device.');
             return;
         }
@@ -436,7 +436,7 @@ export function CrewPayrollTab({
     }, [payrollList, period, selectedProjectCode, onExportRegister]);
 
     const handleExportSlip = async (member: CrewMember, payroll: ReturnType<typeof calculateMemberPayroll>) => {
-        if (!Print || !Sharing) {
+        if (!onViewDocument && (!Print || !Sharing)) {
             Alert.alert('Error', 'Export module is not available on this device.');
             return;
         }

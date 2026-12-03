@@ -233,7 +233,9 @@ export async function saveAssignment(assignment: Assignment, workspaceId: string
         const { error } = await supabase
             .from('crew_project_history')
             .update(dbPayload)
-            .eq('id', assignment.id);
+            .eq('id', assignment.id)
+            .select('id')
+            .single();
 
         if (error) {
             console.error('Error updating assignment:', error);
@@ -504,7 +506,9 @@ export async function saveCrewRequest(request: CrewRequest, workspaceId: string)
         const { error } = await supabase
             .from('crew_requests')
             .update(dbPayload)
-            .eq('id', request.id);
+            .eq('id', request.id)
+            .select('id')
+            .single();
 
         if (error) {
             console.error('Error updating crew request:', error);

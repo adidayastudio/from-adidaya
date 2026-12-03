@@ -15,6 +15,7 @@ import {
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { CrewWebDateField, formatCrewDateInput } from './CrewWebDateField';
 import { GlassView } from '../ui/GlassView';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
@@ -83,9 +84,11 @@ export function CrewRequestModal({
     }, [crewMembers, projectCode, crewSearchQuery]);
 
     const selectedCrew = crewMembers.find(c => c.id === selectedCrewId);
-    const selectedProject = projects.find(p => p.code === projectCode);
+    const selectedProject = projects.find(p => p.code === projectCode)
+        ?? projects.find(p => matchProjectCode(p.code, projectCode));
 
     useEffect(() => {
+        if (request) return;
         const currentCrew = crewMembers.find(c => c.id === selectedCrewId);
         const match = projectCode ? matchProjectCode(currentCrew?.projectCode || '', projectCode) : !currentCrew?.projectCode;
         
@@ -97,7 +100,7 @@ export function CrewRequestModal({
                 setSelectedCrewId('');
             }
         }
-    }, [projectCode, crewMembers]);
+    }, [projectCode, crewMembers, request]);
 
     useEffect(() => {
         if (request) {
@@ -124,7 +127,7 @@ export function CrewRequestModal({
             setProjectCode(defaultProj);
             setType('LEAVE');
             setAmount('');
-            const today = new Date().toISOString().split('T')[0];
+            const today = formatCrewDateInput(new Date());
             setStartDate(today);
             setEndDate('');
             setReason('');
@@ -207,6 +210,11 @@ export function CrewRequestModal({
             return;
         }
 
+        if (type === 'LEAVE' && endDate < startDate) {
+            alert('End date must be on or after the start date.');
+            return;
+        }
+
         const crew = crewMembers.find(c => c.id === selectedCrewId);
         if (!crew) {
             alert('Invalid crew member selected.');
@@ -238,6 +246,8 @@ export function CrewRequestModal({
                 status,
                 createdAt: request ? request.createdAt : new Date().toISOString(),
                 proofUrl,
+                movedToPeriod: request?.movedToPeriod,
+                rejectReason: request?.rejectReason,
             };
 
             onSave(newRequest);
@@ -267,7 +277,7 @@ export function CrewRequestModal({
                 </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={[s.content, isEmbedded && { paddingHorizontal: 24, paddingBottom: 60, maxWidth: 840, width: '100%', alignSelf: 'center' }]} showsVerticalScrollIndicator={false}>
+            <ScrollView style={isEmbedded ? s.embeddedScroll : undefined} contentContainerStyle={[s.content, isEmbedded && { paddingHorizontal: 24, paddingBottom: 60, maxWidth: 840, width: '100%', alignSelf: 'center' }]} showsVerticalScrollIndicator={false}>
                             {/* Project & Profile Details */}
                             <Text style={[s.sectionTitle, { color: subtextColor }]}>PROFILE & PROJECT DETAILS</Text>
                             <View style={[s.sectionCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' }]}>
@@ -509,36 +519,44 @@ export function CrewRequestModal({
                                         <Text style={[s.label, { color: subtextColor }]}>
                                             {type === 'LEAVE' ? 'Start Date *' : 'Date *'}
                                         </Text>
-                                        <TouchableOpacity
-                                            style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center' }]}
-                                            onPress={() => setShowStartDatePicker(true)}
-                                        >
-                                            <Text style={{ color: startDate ? textColor : subtextColor, fontWeight: '500' }}>
-                                                {startDate ? formatDate(startDate) : 'Select Date'}
-                                            </Text>
-                                        </TouchableOpacity>
+                                        {Platform.OS === 'web' ? (
+                                            <CrewWebDateField label={type === 'LEAVE' ? 'Start Date' : 'Date'} value={startDate} onChange={setStartDate} isDark={isDark} textColor={textColor} />
+                                        ) : (
+                                            <TouchableOpacity
+                                                style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center' }]}
+                                                onPress={() => setShowStartDatePicker(true)}
+                                            >
+                                                <Text style={{ color: startDate ? textColor : subtextColor, fontWeight: '500' }}>
+                                                    {startDate ? formatDate(startDate) : 'Select Date'}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        )}
                                     </View>
                                     {type === 'LEAVE' && (
                                         <View style={[s.inputGroup, { flex: 1, marginBottom: 0 }]}>
                                             <Text style={[s.label, { color: subtextColor }]}>End Date *</Text>
-                                            <View style={{ position: 'relative' }}>
-                                                <TouchableOpacity
-                                                    style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center', paddingRight: endDate ? 36 : 16 }]}
-                                                    onPress={() => setShowEndDatePicker(true)}
-                                                >
-                                                    <Text style={{ color: endDate ? textColor : subtextColor, fontWeight: '500' }} numberOfLines={1}>
-                                                        {endDate ? formatDate(endDate) : 'Select Date'}
-                                                    </Text>
-                                                </TouchableOpacity>
-                                                {endDate !== '' && (
+                                            {Platform.OS === 'web' ? (
+                                                <CrewWebDateField label="End Date" value={endDate} onChange={setEndDate} isDark={isDark} textColor={textColor} />
+                                            ) : (
+                                                <View style={{ position: 'relative' }}>
                                                     <TouchableOpacity
-                                                        style={{ position: 'absolute', right: 12, top: 12, padding: 4 }}
-                                                        onPress={() => setEndDate('')}
+                                                        style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center', paddingRight: endDate ? 36 : 16 }]}
+                                                        onPress={() => setShowEndDatePicker(true)}
                                                     >
-                                                        <Ionicons name="close-circle" size={16} color={subtextColor} />
+                                                        <Text style={{ color: endDate ? textColor : subtextColor, fontWeight: '500' }} numberOfLines={1}>
+                                                            {endDate ? formatDate(endDate) : 'Select Date'}
+                                                        </Text>
                                                     </TouchableOpacity>
-                                                )}
-                                            </View>
+                                                    {endDate !== '' && (
+                                                        <TouchableOpacity
+                                                            style={{ position: 'absolute', right: 12, top: 12, padding: 4 }}
+                                                            onPress={() => setEndDate('')}
+                                                        >
+                                                            <Ionicons name="close-circle" size={16} color={subtextColor} />
+                                                        </TouchableOpacity>
+                                                    )}
+                                                </View>
+                                            )}
                                         </View>
                                     )}
                                 </View>
@@ -547,13 +565,13 @@ export function CrewRequestModal({
                                     Platform.OS === 'ios' ? (
                                         <View style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)', borderRadius: 16, padding: 8, marginTop: 12 }}>
                                             <DateTimePicker
-                                                value={startDate && !isNaN(new Date(startDate).getTime()) ? new Date(startDate) : new Date()}
+                                                value={startDate && !isNaN(new Date(`${startDate}T12:00:00`).getTime()) ? new Date(`${startDate}T12:00:00`) : new Date()}
                                                 mode="date"
                                                 display="inline"
                                                 themeVariant={isDark ? 'dark' : 'light'}
                                                 onChange={(event, selectedDate) => {
                                                     if (selectedDate) {
-                                                        const formatted = selectedDate.toISOString().split('T')[0];
+                                                        const formatted = formatCrewDateInput(selectedDate);
                                                         setStartDate(formatted);
                                                     }
                                                 }}
@@ -568,13 +586,13 @@ export function CrewRequestModal({
                                         </View>
                                     ) : (
                                         <DateTimePicker
-                                            value={startDate && !isNaN(new Date(startDate).getTime()) ? new Date(startDate) : new Date()}
+                                            value={startDate && !isNaN(new Date(`${startDate}T12:00:00`).getTime()) ? new Date(`${startDate}T12:00:00`) : new Date()}
                                             mode="date"
                                             display="default"
                                             onChange={(event, selectedDate) => {
                                                 setShowStartDatePicker(false);
                                                 if (selectedDate) {
-                                                    const formatted = selectedDate.toISOString().split('T')[0];
+                                                    const formatted = formatCrewDateInput(selectedDate);
                                                     setStartDate(formatted);
                                                 }
                                             }}
@@ -586,13 +604,13 @@ export function CrewRequestModal({
                                     Platform.OS === 'ios' ? (
                                         <View style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)', borderRadius: 16, padding: 8, marginTop: 12 }}>
                                             <DateTimePicker
-                                                value={endDate && !isNaN(new Date(endDate).getTime()) ? new Date(endDate) : new Date()}
+                                                value={endDate && !isNaN(new Date(`${endDate}T12:00:00`).getTime()) ? new Date(`${endDate}T12:00:00`) : new Date()}
                                                 mode="date"
                                                 display="inline"
                                                 themeVariant={isDark ? 'dark' : 'light'}
                                                 onChange={(event, selectedDate) => {
                                                     if (selectedDate) {
-                                                        const formatted = selectedDate.toISOString().split('T')[0];
+                                                        const formatted = formatCrewDateInput(selectedDate);
                                                         setEndDate(formatted);
                                                     }
                                                 }}
@@ -607,13 +625,13 @@ export function CrewRequestModal({
                                         </View>
                                     ) : (
                                         <DateTimePicker
-                                            value={endDate && !isNaN(new Date(endDate).getTime()) ? new Date(endDate) : new Date()}
+                                            value={endDate && !isNaN(new Date(`${endDate}T12:00:00`).getTime()) ? new Date(`${endDate}T12:00:00`) : new Date()}
                                             mode="date"
                                             display="default"
                                             onChange={(event, selectedDate) => {
                                                 setShowEndDatePicker(false);
                                                 if (selectedDate) {
-                                                    const formatted = selectedDate.toISOString().split('T')[0];
+                                                    const formatted = formatCrewDateInput(selectedDate);
                                                     setEndDate(formatted);
                                                 }
                                             }}
@@ -828,6 +846,7 @@ export function CrewRequestModal({
 }
 
 const s = StyleSheet.create({
+    embeddedScroll: { flex: 1, minHeight: 0 },
     embeddedSheet: {
         flex: 1,
         width: '100%',

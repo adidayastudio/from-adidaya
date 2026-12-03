@@ -5,7 +5,6 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { RefreshControl, ScrollView, StyleSheet, View, Platform, Text, TouchableOpacity, ActionSheetIOS, Alert, useWindowDimensions } from 'react-native';
 import { Stack, useLocalSearchParams, usePathname } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import { useSearch } from '@/context/SearchContext';
 import { useUserContext } from '@/context/UserProvider';
@@ -133,9 +132,12 @@ export default function CrewScreen() {
     const isDark = resolvedTheme === 'dark';
     const textColor = Colors[resolvedTheme].text;
     const subtextColor = isDark ? '#A1A1A6' : '#8E8E93';
-    const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
     const isDesktopWeb = Platform.OS === 'web' && width >= 768;
+    const isMobileWeb = Platform.OS === 'web' && !isDesktopWeb;
+    const saveBarHeight = 72;
+    // The mobile web tabs are 64 px high and sit 18 px above the bottom edge.
+    const saveBarBottom = isMobileWeb ? 18 + 64 + 12 : 16;
     const [crewTable, setCrewTable] = useState(false);
     const showCrewTable = isDesktopWeb && crewTable;
     const { setContextAction } = useSearch();
@@ -268,6 +270,7 @@ export default function CrewScreen() {
     const [unsavedLogChanges, setUnsavedLogChanges] = useState(false);
     const [unsavedLogCount, setUnsavedLogCount] = useState(0);
     const [saveLogsFn, setSaveLogsFn] = useState<(() => void) | null>(null);
+    const showSaveBar = isFocused && unsavedLogChanges && !!saveLogsFn && activeSegment === 'daily_log';
 
     // Modal Visibility & Item Focus States
     const [selectedMemberForDetail, setSelectedMemberForDetail] = useState<CrewMember | null>(null);
@@ -684,7 +687,8 @@ export default function CrewScreen() {
             setDetailModalVisible(false);
             setSelectedMemberForDetail(null);
         } catch (err) {
-            Alert.alert('Error', 'Gagal menghapus crew');
+            if (Platform.OS === 'web') window.alert('Gagal menghapus crew');
+            else Alert.alert('Error', 'Gagal menghapus crew');
         }
     }, [crewMembers, notifyCrewAction]);
 
@@ -756,9 +760,13 @@ export default function CrewScreen() {
                 });
             });
 
+            setSelectedAssignmentForEdit(current =>
+                current && (current.id === assign.id || current.id === updatedPreviousAssignment?.id) ? saved : current
+            );
             setAssignmentModalVisible(false);
         } catch (err) {
-            Alert.alert('Error', 'Gagal menyimpan penugasan crew');
+            if (Platform.OS === 'web') window.alert('Gagal menyimpan penugasan crew');
+            else Alert.alert('Error', 'Gagal menyimpan penugasan crew');
         }
     }, [workspaceId, assignments, crewMembers, projects, notifyCrewAction]);
 
@@ -776,9 +784,11 @@ export default function CrewScreen() {
                 });
             }
             setAssignments(prev => prev.filter(a => a.id !== assignId));
+            setSelectedAssignmentForEdit(current => current?.id === assignId ? null : current);
             setAssignmentModalVisible(false);
         } catch (err) {
-            Alert.alert('Error', 'Gagal menghapus penugasan crew');
+            if (Platform.OS === 'web') window.alert('Gagal menghapus penugasan crew');
+            else Alert.alert('Error', 'Gagal menghapus penugasan crew');
         }
     }, [assignments, projects, notifyCrewAction]);
 
@@ -814,7 +824,8 @@ export default function CrewScreen() {
             });
             setRequestModalVisible(false);
         } catch (err) {
-            Alert.alert('Error', 'Gagal menyimpan request crew');
+            if (Platform.OS === 'web') window.alert('Gagal menyimpan request crew');
+            else Alert.alert('Error', 'Gagal menyimpan request crew');
         }
     }, [workspaceId, requests, notifyCrewAction]);
 
@@ -1580,7 +1591,7 @@ export default function CrewScreen() {
                         contentInsetAdjustmentBehavior="automatic"
                         style={{ flex: 1, backgroundColor: Platform.OS === 'web' ? 'transparent' : (isDark ? '#000' : '#F2F2F7') }}
                         contentContainerStyle={{
-                            paddingBottom: 120,
+                            paddingBottom: isMobileWeb && showSaveBar ? saveBarBottom + saveBarHeight + 16 : 120,
                             paddingTop: 0
                         }}
                         showsVerticalScrollIndicator={false}
@@ -1722,18 +1733,12 @@ export default function CrewScreen() {
             />
 
             {/* Global Sticky Save Changes Bar */}
-            {isFocused && unsavedLogChanges && saveLogsFn && activeSegment === 'daily_log' && (
-                <View style={[
-                    s.floatingSaveContainerOuter, 
-                    { 
-                        bottom: 16,
-                        height: 72 
-                    }
-                ]}>
+            {showSaveBar && saveLogsFn && (
+                <View style={[s.floatingSaveContainerOuter, { bottom: saveBarBottom, height: saveBarHeight }]}>
                     {Platform.OS === 'ios' && SwiftUIHost && SwiftUIHStack && SwiftUIVStack && SwiftUIButton && SwiftUIText && SwiftUIGlassEffectContainer && SwiftUICircle && SwiftUISpacer && swiftModifiers ? (
                         <SwiftUIHost style={StyleSheet.absoluteFill} colorScheme={isDark ? 'dark' : 'light'}>
                             <SwiftUIGlassEffectContainer modifiers={[
-                                swiftModifiers.frame({ maxWidth: Infinity, height: 72 }),
+                                swiftModifiers.frame({ maxWidth: Infinity, height: saveBarHeight }),
                                 swiftModifiers.cornerRadius(30)
                             ]}>
                                 <SwiftUIHStack alignment="center" spacing={16} modifiers={[

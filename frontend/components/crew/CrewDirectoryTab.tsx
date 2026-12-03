@@ -166,7 +166,7 @@ export function CrewDirectoryTab({
     }, [crewMembers, projects, search, metricFilter, selectedRole, selectedProject]);
 
     const handleExportDirectory = async () => {
-        if (!Print || !Sharing) {
+        if (!onViewDocument && (!Print || !Sharing)) {
             alert('Export module is not available on this device.');
             return;
         }
