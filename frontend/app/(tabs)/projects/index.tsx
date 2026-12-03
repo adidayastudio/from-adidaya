@@ -16,8 +16,8 @@ import { useTheme } from '@/context/ThemeContext';
 import { useUserContext } from '@/context/UserProvider';
 import { useTenantContext } from '@/context/TenantContext';
 import { UnauthenticatedView } from '@/components/ui/UnauthenticatedView';
-import { tableToolbarSurface } from '@/components/ui/DesktopRecordTable';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { TableViewToggle, tableToolbarSurface } from '@/components/ui/DesktopRecordTable';
+import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, router, usePathname, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -691,18 +691,12 @@ export default function ProjectScreen() {
                                         <Text style={[styles.splitListHeaderTitle, { color: textColor }]}>Projects</Text>
                                         {isAuthenticated && (
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                                <TouchableOpacity
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={showProjectGrid ? 'Switch to Card View' : 'Switch to Grid View'}
+                                                <TableViewToggle
+                                                    alternateView="grid"
+                                                    table={showProjectGrid}
+                                                    isDark={isDark}
                                                     onPress={() => setProjectView(showProjectGrid ? 'card' : 'grid')}
-                                                    style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
-                                                >
-                                                    <MaterialCommunityIcons
-                                                        name={showProjectGrid ? 'view-grid-outline' : 'view-split-vertical'}
-                                                        size={17}
-                                                        color={textColor}
-                                                    />
-                                                </TouchableOpacity>
+                                                />
                                                 <TouchableOpacity
                                                     onPress={() => {
                                                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

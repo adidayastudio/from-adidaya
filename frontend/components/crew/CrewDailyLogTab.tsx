@@ -1,5 +1,8 @@
+import ContextMenu from '@/components/ui/PlatformContextMenu';
+import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
+    Alert,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -71,11 +74,12 @@ if (Platform.OS === 'ios') {
 }
 
 interface CrewDailyLogTabProps {
+    showTable?: boolean;
     dailyLogs: DailyLog[];
     crewMembers: CrewMember[];
     projects: Project[];
     assignments?: Assignment[];
-    onSaveLogs: (updatedLogs: DailyLog[]) => void;
+    onSaveLogs: (updatedLogs: DailyLog[]) => void | Promise<void>;
     showFilters?: boolean;
     onUnsavedChangesChange?: (hasChanges: boolean, count: number, saveFn: () => void) => void;
     onExportRegister?: (exportFn: () => void) => void;
@@ -83,6 +87,7 @@ interface CrewDailyLogTabProps {
 }
 
 export function CrewDailyLogTab({
+    showTable = false,
     dailyLogs,
     crewMembers,
     projects,
@@ -96,6 +101,7 @@ export function CrewDailyLogTab({
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const textColor = Colors[resolvedTheme].text;
+    const cardBg = isDark ? '#1C1C1E' : '#FFF';
     const subtextColor = isDark ? '#A1A1A6' : '#8E8E93';
 
     // Local Helper Component for Prominent Glass Buttons (utilizes native SwiftUI on iOS, fallback to styled Touchable on Android)
@@ -142,7 +148,11 @@ export function CrewDailyLogTab({
 
     // Filters
     const [selectedProjectCode, setSelectedProjectCode] = useState('');
-    const [selectedDate, setSelectedDate] = useState('');
+    const [selectedDate, setSelectedDate] = useState(() => {
+        const today = new Date();
+        const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60_000);
+        return localToday.toISOString().slice(0, 10);
+    });
     const [showProjectPicker, setShowProjectPicker] = useState(false);
     const [search, setSearch] = useState('');
     const [showSearch, setShowSearch] = useState(false);
@@ -173,15 +183,6 @@ export function CrewDailyLogTab({
     const [selectedCrewRole, setSelectedCrewRole] = useState('');
 
     // Initialize defaults
-    useEffect(() => {
-        if (projects.length > 0 && !selectedProjectCode) {
-            setSelectedProjectCode(projects[0].code);
-        }
-        if (!selectedDate) {
-            setSelectedDate(new Date().toISOString().split('T')[0]);
-        }
-    }, [projects, selectedProjectCode, selectedDate]);
-
     // Load / calculate logs for selected project & date
     useEffect(() => {
         if (!selectedProjectCode || !selectedDate) return;
@@ -241,23 +242,23 @@ export function CrewDailyLogTab({
 
     // Current selected project object
     const currentProject = useMemo(() => {
-        return projects.find(p => p.code === selectedProjectCode) || projects[0];
+        return projects.find(p => p.code === selectedProjectCode);
     }, [projects, selectedProjectCode]);
 
-    // Count unsaved changes
-    const unsavedCount = useMemo(() => {
-        if (!hasUnsavedChanges) return 0;
+    const changedLogs = useMemo(() => {
+        if (!hasUnsavedChanges) return [];
         return Object.values(localLogs).filter(log => {
-            // Unsaved means status or hours differ from source of truth dailyLogs
-            const original = dailyLogs.find(d => d.crewId === log.crewId && d.date === log.date && d.projectCode === log.projectCode);
-            if (!original) return log.status !== '';
+            if (!log.status) return false;
+            const original = dailyLogs.find(d => d.crewId === log.crewId && d.date === log.date && matchProjectCode(d.projectCode, log.projectCode));
+            if (!original) return true;
             return log.status !== original.status ||
                 log.regularHours !== original.regularHours ||
                 log.ot1Hours !== original.ot1Hours ||
                 log.ot2Hours !== original.ot2Hours ||
                 log.ot3Hours !== original.ot3Hours;
-        }).length;
+        });
     }, [localLogs, dailyLogs, hasUnsavedChanges]);
+    const unsavedCount = changedLogs.length;
 
     // Date Navigation
     const handlePrevDay = () => {
@@ -289,7 +290,11 @@ export function CrewDailyLogTab({
     const handleStatusSelect = (crewId: string, status: AttendanceStatus) => {
         const currentStatus = localLogs[crewId]?.status;
         if (currentStatus === status) {
-            // Unselect/deselect to cancel
+            const original = dailyLogs.find(log => log.crewId === crewId && log.date === selectedDate && matchProjectCode(log.projectCode, selectedProjectCode));
+            if (original) {
+                updateLogField(crewId, original);
+                return;
+            }
             updateLogField(crewId, {
                 status: '',
                 regularHours: 8,
@@ -322,6 +327,7 @@ export function CrewDailyLogTab({
     };
 
     const projectCrewList = useMemo(() => {
+        if (!selectedProjectCode) return [];
         return crewMembers.filter(member => {
             if (member.status !== 'ACTIVE') return false;
             
@@ -661,26 +667,52 @@ export function CrewDailyLogTab({
         setHasUnsavedChanges(true);
     };
 
-    const handleSave = () => {
-        const logsToSave = Object.values(localLogs);
-        onSaveLogs(logsToSave);
-        setHasUnsavedChanges(false);
-        alert('Daily logs saved successfully!');
+    const handleSave = async () => {
+        if (!changedLogs.length) return;
+        try {
+            await onSaveLogs(changedLogs);
+            setHasUnsavedChanges(false);
+            alert('Daily logs saved successfully!');
+        } catch {
+            if (Platform.OS === 'web') {
+                alert('Gagal menyimpan daily logs');
+            } else {
+                Alert.alert('Error', 'Gagal menyimpan daily logs');
+            }
+        }
     };
 
     useEffect(() => {
         if (onUnsavedChangesChange) {
-            onUnsavedChangesChange(hasUnsavedChanges, unsavedCount, handleSave);
+            onUnsavedChangesChange(unsavedCount > 0, unsavedCount, handleSave);
         }
-    }, [hasUnsavedChanges, unsavedCount, localLogs, onUnsavedChangesChange]);
+    }, [unsavedCount, changedLogs, onUnsavedChangesChange]);
 
     const handleExport = () => {
         alert('Exporting daily logs report...');
     };
 
+    const getOvertimeHours = (crewId: string) => {
+        const log = localLogs[crewId];
+        return log ? log.ot1Hours + log.ot2Hours + log.ot3Hours : 0;
+    };
+
+    const openHoursEditor = (member: CrewMember) => {
+        const log = localLogs[member.id];
+        if (!log) return;
+        setSelectedLogForHours(log);
+        setSelectedCrewName(member.name);
+        setSelectedCrewRole(member.role);
+        setHoursModalVisible(true);
+    };
+
     const handleHoursModalSave = (regularHours: number, ot1: number, ot2: number, ot3: number) => {
         if (selectedLogForHours) {
+            const status = regularHours === 0
+                ? (selectedLogForHours.status === 'CUTI' ? 'CUTI' : 'ABSENT')
+                : regularHours === 4 ? 'HALF_DAY' : 'PRESENT';
             updateLogField(selectedLogForHours.crewId, {
+                status,
                 regularHours,
                 ot1Hours: ot1,
                 ot2Hours: ot2,
@@ -689,6 +721,28 @@ export function CrewDailyLogTab({
         }
         setHoursModalVisible(false);
     };
+
+    const attendanceOptions = [
+        { status: 'PRESENT', title: 'Present' },
+        { status: 'HALF_DAY', title: 'Half Day' },
+        { status: 'ABSENT', title: 'Absent' },
+        { status: 'CUTI', title: 'On Leave' },
+    ] as const;
+
+    const getAttendanceLabel = (member: CrewMember) =>
+        attendanceOptions.find(option => option.status === localLogs[member.id]?.status)?.title;
+
+    const renderHoursCell = (member: CrewMember, hours: number, label: string) => (
+        <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${label} for ${member.name}`}
+            onPress={() => openHoursEditor(member)}
+            style={[s.tableEditButton, { backgroundColor: cardBg }]}
+        >
+            <Text style={{ color: textColor }}>{hours} h</Text>
+            <Ionicons name="pencil-outline" size={12} color={subtextColor} />
+        </TouchableOpacity>
+    );
 
     // Date formatting helper
     const formatDateForNavigator = (dateStr: string) => {
@@ -714,7 +768,6 @@ export function CrewDailyLogTab({
         return `${days[date.getDay()]} ${date.getDate()} ${months[date.getMonth()]}`;
     };
 
-    const cardBg = isDark ? '#1C1C1E' : '#FFF';
     const cardBorder = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)';
     const searchBg = isDark ? '#1C1C1E' : '#FFF';
     const searchBorder = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)';
@@ -1034,8 +1087,58 @@ export function CrewDailyLogTab({
                         </View>
                     )}
 
-                    {/* Logs Scroll List */}
-                    <View style={s.list}>
+                    {showTable && !isSelectionMode && (
+                        <DesktopRecordTable
+                            isDark={isDark}
+                            records={filteredCrewList}
+                            columns={[
+                                { label: 'Name', minWidth: 150, value: member => member.name },
+                                { label: 'Role', minWidth: 115, value: member => CREW_ROLE_LABELS[member.role as CrewRole] || member.role },
+                                {
+                                    label: 'Status',
+                                    minWidth: 125,
+                                    value: getAttendanceLabel,
+                                    renderCell: member => (
+                                        <ContextMenu
+                                            title={`Set attendance for ${member.name}`}
+                                            dropdownMenuMode
+                                            actions={attendanceOptions.map(option => ({
+                                                title: option.title,
+                                                selected: localLogs[member.id]?.status === option.status,
+                                            }))}
+                                            onPress={({ nativeEvent }) => {
+                                                const option = attendanceOptions[nativeEvent.index];
+                                                if (option && option.status !== localLogs[member.id]?.status) {
+                                                    handleStatusSelect(member.id, option.status);
+                                                }
+                                            }}
+                                        >
+                                            <View style={[s.tableEditButton, { backgroundColor: cardBg }]}>
+                                                <Text style={{ color: textColor }}>{getAttendanceLabel(member) ?? 'Set status'}</Text>
+                                                <Ionicons name="chevron-down" size={12} color={subtextColor} />
+                                            </View>
+                                        </ContextMenu>
+                                    ),
+                                },
+                                {
+                                    label: 'Regular Hours',
+                                    minWidth: 120,
+                                    value: member => String(localLogs[member.id]?.regularHours ?? 8),
+                                    sortValue: member => localLogs[member.id]?.regularHours ?? 8,
+                                    renderCell: member => renderHoursCell(member, localLogs[member.id]?.regularHours ?? 8, 'regular hours'),
+                                },
+                                {
+                                    label: 'Overtime Hours',
+                                    minWidth: 130,
+                                    value: member => String(getOvertimeHours(member.id)),
+                                    sortValue: member => getOvertimeHours(member.id),
+                                    renderCell: member => renderHoursCell(member, getOvertimeHours(member.id), 'overtime hours'),
+                                },
+                            ]}
+                        />
+                    )}
+
+                    {(!showTable || isSelectionMode) && <View style={s.list}>
                         {filteredCrewList.map(member => {
                             const isSelected = selectedCrewIds.includes(member.id);
                             const log = localLogs[member.id] || {
@@ -1174,12 +1277,7 @@ export function CrewDailyLogTab({
                                                         borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,122,255,0.1)'
                                                     }
                                                 ]}
-                                                onPress={() => {
-                                                    setSelectedLogForHours(log as DailyLog);
-                                                    setSelectedCrewName(member.name);
-                                                    setSelectedCrewRole(member.role);
-                                                    setHoursModalVisible(true);
-                                                }}
+                                                onPress={() => openHoursEditor(member)}
                                                 activeOpacity={0.7}
                                             >
                                                 <Text style={[s.hoursBadgeTextVal, { color: Colors[resolvedTheme].tint }]}>
@@ -1192,13 +1290,13 @@ export function CrewDailyLogTab({
                                 </View>
                             );
                         })}
-                    </View>
+                    </View>}
                 </>
             ) : (
                 <View style={s.emptyState}>
                     <Ionicons name="construct-outline" size={48} color={subtextColor} />
                     <Text style={[s.emptyText, { color: subtextColor }]}>
-                        No active crew members found.
+                        {selectedProjectCode ? 'No active crew members found.' : 'Select a project to view and edit daily logs.'}
                     </Text>
                 </View>
             )}
@@ -1215,7 +1313,7 @@ export function CrewDailyLogTab({
             />
 
             {/* Fallback Local Floating Save Changes Bar (only if not handled by parent) */}
-            {!onUnsavedChangesChange && hasUnsavedChanges && (
+            {!onUnsavedChangesChange && unsavedCount > 0 && (
                 <View style={s.floatingSaveContainer}>
                     <GlassView intensity={60} style={[s.floatingSaveGlass, { borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
                         <View style={s.floatingSaveContent}>
@@ -1273,6 +1371,14 @@ export function CrewDailyLogTab({
 }
 
 const s = StyleSheet.create({
+    tableEditButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        borderRadius: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+    },
     container: {
         flex: 1,
     },

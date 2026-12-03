@@ -1,3 +1,4 @@
+import { TableViewToggle, tableToolbarSurface } from '@/components/ui/DesktopRecordTable';
 import { isFinanceSuperadmin } from '@/lib/financeRoles';
 import { useTenantContext } from '@/context/TenantContext';
 import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
@@ -2903,7 +2904,7 @@ export default function FinanceScreen() {
     const rStats_v = reimbursementStats;
 
     const financeLoadStatus = (
-        <View style={s.headerLoadingIndicator}>
+        <View style={isDesktopWeb ? undefined : s.headerLoadingIndicator}>
             {financeLoading ? (
                 <ActivityIndicator size="small" color="#159957" accessibilityLabel="Loading Finance" />
             ) : loadError ? (
@@ -2911,6 +2912,7 @@ export default function FinanceScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Reload Finance"
                     accessibilityHint={loadError}
+                    style={isDesktopWeb ? [s.headerActionCircle, tableToolbarSurface(isDark)] : undefined}
                     hitSlop={8}
                     onPress={() => void refreshData()}
                 >
@@ -2930,18 +2932,11 @@ export default function FinanceScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         {financeLoadStatus}
                         {canSwitchFinanceView && (
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityLabel={isFinanceTableView ? 'Switch to Side by Side' : 'Switch to Table View'}
+                            <TableViewToggle
+                                table={isFinanceTableView}
+                                isDark={isDark}
                                 onPress={() => setFinanceView(isFinanceTableView ? 'split' : 'table')}
-                                style={[s.headerActionCircle, {
-                                    backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-                                    borderWidth: isDark ? 0 : 1,
-                                    borderColor: 'rgba(0,0,0,0.08)',
-                                }]}
-                            >
-                                <MaterialCommunityIcons name={isFinanceTableView ? 'table' : 'view-split-vertical'} size={17} color={textColor} />
-                            </TouchableOpacity>
+                            />
                         )}
                         {hasTeamAccess && activeSegment !== 'petty_cash' && activeSegment !== 'funding' && (
                             <TouchableOpacity
@@ -2952,14 +2947,7 @@ export default function FinanceScreen() {
                                     }
                                     setActiveScope(nextScope);
                                 }}
-                                style={[
-                                    s.headerActionCircle,
-                                    {
-                                        backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-                                        borderWidth: isDark ? 0 : 1,
-                                        borderColor: isDark ? 'transparent' : 'rgba(0,0,0,0.08)',
-                                    }
-                                ]}
+                                style={[s.headerActionCircle, tableToolbarSurface(isDark)]}
                             >
                                 <PlatformIcon
                                     name={activeScope === 'me' ? 'person.fill' : 'person.2.fill'}
@@ -2975,10 +2963,10 @@ export default function FinanceScreen() {
                                 onPress={handleFinanceAddMenuPress}
                             >
                                 <TouchableOpacity
-                                    style={[s.headerActionCircle, { backgroundColor: '#159957' }]}
+                                    style={[s.headerActionCircle, tableToolbarSurface(isDark)]}
                                     activeOpacity={0.8}
                                 >
-                                    <Ionicons name="add" size={18} color="#FFFFFF" />
+                                    <Ionicons name="add" size={18} color={textColor} />
                                 </TouchableOpacity>
                             </ContextMenu>
                         )}

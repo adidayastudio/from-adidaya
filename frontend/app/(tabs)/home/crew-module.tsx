@@ -1,3 +1,4 @@
+import { TableViewToggle, tableToolbarSurface } from '@/components/ui/DesktopRecordTable';
 import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import { HeaderBlurBackground } from '@/components/ui/HeaderBlurBackground';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
@@ -101,6 +102,14 @@ import {
 } from '@/lib/api/crew';
 import { addLocalNotification } from '@/lib/api/notifications';
 
+function withDirectoryCrewName<T extends { crewId: string; crewName: string }>(
+    record: T,
+    namesById: ReadonlyMap<string, string>,
+): T {
+    const name = namesById.get(record.crewId);
+    return name && name !== record.crewName ? { ...record, crewName: name } : record;
+}
+
 const SEGMENTS = [
     { id: 'directory', label: 'Directory', icon: 'person.2.fill' },
     { id: 'assignment', label: 'Assignment', icon: 'briefcase.fill' },
@@ -127,6 +136,8 @@ export default function CrewScreen() {
     const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
     const isDesktopWeb = Platform.OS === 'web' && width >= 768;
+    const [crewTable, setCrewTable] = useState(false);
+    const showCrewTable = isDesktopWeb && crewTable;
     const { setContextAction } = useSearch();
 
     const [activeSegment, setActiveSegment] = useState('directory');
@@ -145,10 +156,23 @@ export default function CrewScreen() {
     const [workspaceId, setWorkspaceId] = useState<string | null>(null);
     const [rawProjects, setRawProjects] = useState<Project[]>([]);
     const [crewMembers, setCrewMembers] = useState<CrewMember[]>([]);
-    const [assignments, setAssignments] = useState<Assignment[]>([]);
+    const [rawAssignments, setAssignments] = useState<Assignment[]>([]);
     const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
-    const [requests, setRequests] = useState<CrewRequest[]>([]);
+    const [rawRequests, setRequests] = useState<CrewRequest[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+
+    const crewNamesById = useMemo(
+        () => new Map(crewMembers.map(member => [member.id, member.name])),
+        [crewMembers],
+    );
+    const assignments = useMemo(
+        () => rawAssignments.map(assignment => withDirectoryCrewName(assignment, crewNamesById)),
+        [rawAssignments, crewNamesById],
+    );
+    const requests = useMemo(
+        () => rawRequests.map(request => withDirectoryCrewName(request, crewNamesById)),
+        [rawRequests, crewNamesById],
+    );
 
     const projects = useMemo(() => {
         if (isLoading && rawProjects.length === 0) {
@@ -252,7 +276,7 @@ export default function CrewScreen() {
     const [selectedMemberForEdit, setSelectedMemberForEdit] = useState<CrewMember | null>(null);
     const [memberModalVisible, setMemberModalVisible] = useState(false);
 
-    const [selectedAssignmentForEdit, setSelectedAssignmentForEdit] = useState<Assignment | null>(null);
+    const [assignmentSelection, setSelectedAssignmentForEdit] = useState<Assignment | null>(null);
     const [preselectedCrewIdForAssign, setPreselectedCrewIdForAssign] = useState<string | undefined>(undefined);
     const [assignmentModalVisible, setAssignmentModalVisible] = useState(false);
 
@@ -260,8 +284,17 @@ export default function CrewScreen() {
     const [requestDetailContainer, setRequestDetailContainer] = useState<HTMLElement | null>(null);
     const [payrollDetailContainer, setPayrollDetailContainer] = useState<HTMLElement | null>(null);
 
-    const [selectedRequestForEdit, setSelectedRequestForEdit] = useState<CrewRequest | null>(null);
+    const [requestSelection, setSelectedRequestForEdit] = useState<CrewRequest | null>(null);
     const [requestModalVisible, setRequestModalVisible] = useState(false);
+
+    const selectedAssignmentForEdit = useMemo(
+        () => assignmentSelection && withDirectoryCrewName(assignmentSelection, crewNamesById),
+        [assignmentSelection, crewNamesById],
+    );
+    const selectedRequestForEdit = useMemo(
+        () => requestSelection && withDirectoryCrewName(requestSelection, crewNamesById),
+        [requestSelection, crewNamesById],
+    );
 
     const handleSegmentChange = (segment: string) => {
         if (segment !== activeSegment) {
@@ -993,42 +1026,38 @@ export default function CrewScreen() {
     }, [workspaceId, requests, notifyCrewAction]);
 
     const handleSaveDailyLogs = useCallback(async (logs: DailyLog[]) => {
-        if (!workspaceId) return;
-        try {
-            await apiSaveDailyLogs(logs, workspaceId);
-            if (logs.length > 0) {
-                const uniqueCrewIds = Array.from(new Set(logs.map(log => log.crewId)));
-                const uniqueProjectCodes = Array.from(new Set(logs.map(log => log.projectCode).filter(Boolean)));
-                const uniqueDates = Array.from(new Set(logs.map(log => log.date))).sort();
-                const subjectUser = uniqueCrewIds.length === 1
-                    ? (crewMembers.find(c => c.id === uniqueCrewIds[0])?.name || 'Crew member')
-                    : `${uniqueCrewIds.length} crew members`;
-                const dateRange = uniqueDates.length === 1
-                    ? uniqueDates[0]
-                    : `${uniqueDates[0]} to ${uniqueDates[uniqueDates.length - 1]}`;
-                const projectLabel = uniqueProjectCodes.length === 1 ? ` for ${uniqueProjectCodes[0]}` : '';
+        if (!workspaceId) throw new Error('Workspace unavailable');
+        await apiSaveDailyLogs(logs, workspaceId);
+        if (logs.length > 0) {
+            const uniqueCrewIds = Array.from(new Set(logs.map(log => log.crewId)));
+            const uniqueProjectCodes = Array.from(new Set(logs.map(log => log.projectCode).filter(Boolean)));
+            const uniqueDates = Array.from(new Set(logs.map(log => log.date))).sort();
+            const subjectUser = uniqueCrewIds.length === 1
+                ? (crewMembers.find(c => c.id === uniqueCrewIds[0])?.name || 'Crew member')
+                : `${uniqueCrewIds.length} crew members`;
+            const dateRange = uniqueDates.length === 1
+                ? uniqueDates[0]
+                : `${uniqueDates[0]} to ${uniqueDates[uniqueDates.length - 1]}`;
+            const projectLabel = uniqueProjectCodes.length === 1 ? ` for ${uniqueProjectCodes[0]}` : '';
 
-                notifyCrewAction(`${logs.length} daily log entr${logs.length === 1 ? 'y' : 'ies'} saved${projectLabel} on ${dateRange}.`, 'save_daily_log', {
-                    projectCode: uniqueProjectCodes.length === 1 ? uniqueProjectCodes[0] : undefined,
-                    subjectUser,
-                    module: 'Daily Log',
-                });
-            }
-            setDailyLogs(prev => {
-                const next = [...prev];
-                logs.forEach(log => {
-                    const idx = next.findIndex(l => l.crewId === log.crewId && l.date === log.date && l.projectCode === log.projectCode);
-                    if (idx >= 0) {
-                        next[idx] = log;
-                    } else {
-                        next.push(log);
-                    }
-                });
-                return next;
+            notifyCrewAction(`${logs.length} daily log entr${logs.length === 1 ? 'y' : 'ies'} saved${projectLabel} on ${dateRange}.`, 'save_daily_log', {
+                projectCode: uniqueProjectCodes.length === 1 ? uniqueProjectCodes[0] : undefined,
+                subjectUser,
+                module: 'Daily Log',
             });
-        } catch (err) {
-            Alert.alert('Error', 'Gagal menyimpan daily logs');
         }
+        setDailyLogs(prev => {
+            const next = [...prev];
+            logs.forEach(log => {
+                const idx = next.findIndex(l => l.crewId === log.crewId && l.date === log.date && l.projectCode === log.projectCode);
+                if (idx >= 0) {
+                    next[idx] = log;
+                } else {
+                    next.push(log);
+                }
+            });
+            return next;
+        });
     }, [workspaceId, crewMembers, notifyCrewAction]);
 
     const handleUnsavedLogChangesChange = useCallback((hasChanges: boolean, count: number, saveFn: () => void) => {
@@ -1094,6 +1123,7 @@ export default function CrewScreen() {
             <>
                 <View style={{ display: activeSegment === 'directory' ? 'flex' : 'none' }}>
                     <CrewDirectoryTab
+                        showTable={showCrewTable}
                         crewMembers={crewMembers}
                         projects={projects}
                         assignments={assignments}
@@ -1123,6 +1153,7 @@ export default function CrewScreen() {
 
                 <View style={{ display: activeSegment === 'assignment' ? 'flex' : 'none' }}>
                     <CrewAssignmentTab
+                        showTable={showCrewTable}
                         assignments={assignments}
                         projects={projects}
                         crewMembers={crewMembers}
@@ -1154,6 +1185,7 @@ export default function CrewScreen() {
 
                 <View style={{ display: activeSegment === 'daily_log' ? 'flex' : 'none' }}>
                     <CrewDailyLogTab
+                        showTable={showCrewTable}
                         dailyLogs={dailyLogs}
                         crewMembers={crewMembers}
                         projects={projects}
@@ -1173,6 +1205,7 @@ export default function CrewScreen() {
 
                 <View style={{ display: activeSegment === 'payroll' ? 'flex' : 'none' }}>
                     <CrewPayrollTab
+                        showTable={showCrewTable}
                         detailContainer={isDesktopWeb ? payrollDetailContainer : null}
                         selectedCrewId={selectedPayrollCrewId}
                         onSelectCrew={isDesktopWeb ? setSelectedPayrollCrewId : undefined}
@@ -1194,6 +1227,7 @@ export default function CrewScreen() {
 
                 <View style={{ display: activeSegment === 'requests' ? 'flex' : 'none' }}>
                     <CrewRequestsTab
+                        showTable={showCrewTable}
                         detailContainer={isDesktopWeb ? requestDetailContainer : null}
                         onCloseDetail={() => setSelectedRequestForEdit(null)}
                         onEditRequest={(req) => { setSelectedRequestForEdit(req); setRequestModalVisible(true); }}
@@ -1231,6 +1265,12 @@ export default function CrewScreen() {
             </>
         );
     };
+
+    const showDesktopDetail = !showCrewTable
+        || (activeSegment === 'directory' && !!selectedMemberForDetail)
+        || (activeSegment === 'assignment' && !!selectedAssignmentForEdit)
+        || (activeSegment === 'requests' && (!!selectedRequestForEdit || requestModalVisible))
+        || (activeSegment === 'payroll' && !!selectedPayrollCrewId);
 
     const renderDesktopRightPane = () => {
         if (activeSegment === 'directory') {
@@ -1298,7 +1338,10 @@ export default function CrewScreen() {
                     <CrewAssignmentModal
                         key={`desktop-assign-${selectedAssignmentForEdit.id}`}
                         visible={true}
-                        onClose={() => setSelectedAssignmentForEdit(null)}
+                        onClose={() => {
+                            setAssignmentModalVisible(false);
+                            setSelectedAssignmentForEdit(null);
+                        }}
                         onSave={handleSaveAssignment}
                         onDelete={handleDeleteAssignment}
                         assignment={selectedAssignmentForEdit}
@@ -1473,24 +1516,29 @@ export default function CrewScreen() {
                 {isDesktopWeb ? (
                     <View style={[s.splitRoot, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
                         {/* Left Pane (flex: 1.1) */}
-                        <View style={[s.splitLeftPane, { borderRightColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)', backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
+                        <View style={[s.splitLeftPane, showCrewTable && s.tablePane, { borderRightColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)', backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
                             {/* Header with Title + Action Buttons */}
                             <View style={s.splitListHeader}>
                                 <View style={s.splitListHeaderTitleRow}>
                                     <Text style={[s.splitListHeaderTitle, { color: textColor }]}>Crew</Text>
                                     {isAuthenticated && (
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                            <TableViewToggle
+                                                table={showCrewTable}
+                                                isDark={isDark}
+                                                onPress={() => setCrewTable(current => !current)}
+                                            />
                                             <TouchableOpacity
                                                 onPress={handleDesktopExport}
-                                                style={[s.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                                style={[s.headerActionCircle, tableToolbarSurface(isDark)]}
                                             >
                                                 <Ionicons name="share-outline" size={16} color={textColor} />
                                             </TouchableOpacity>
                                             <TouchableOpacity
                                                 onPress={handleDesktopPrimaryAdd}
-                                                style={[s.headerActionCircle, { backgroundColor: '#8B5CF6' }]}
+                                                style={[s.headerActionCircle, tableToolbarSurface(isDark)]}
                                             >
-                                                <Ionicons name="add" size={18} color="#FFFFFF" />
+                                                <Ionicons name="add" size={18} color={textColor} />
                                             </TouchableOpacity>
                                         </View>
                                     )}
@@ -1520,9 +1568,11 @@ export default function CrewScreen() {
                         </View>
 
                         {/* Right Pane (flex: 2) */}
-                        <View style={[s.splitRightPane, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
-                            {renderDesktopRightPane()}
-                        </View>
+                        {showDesktopDetail && (
+                            <View style={[s.splitRightPane, showCrewTable && StyleSheet.absoluteFillObject, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
+                                {renderDesktopRightPane()}
+                            </View>
+                        )}
                     </View>
                 ) : (
                     <ScrollView
@@ -1637,7 +1687,7 @@ export default function CrewScreen() {
             />
 
             <SwiftUICrewAssignmentSheet
-                isOpened={!isDesktopWeb && assignmentModalVisible}
+                isOpened={assignmentModalVisible && (!isDesktopWeb || !selectedAssignmentForEdit)}
                 onClose={() => {
                     setAssignmentModalVisible(false);
                     setPreselectedCrewIdForAssign(undefined);
@@ -1837,6 +1887,7 @@ const s = StyleSheet.create({
         display: 'flex',
         flexDirection: 'column',
     },
+    tablePane: { flexGrow: 1, flexBasis: 0, width: '100%', maxWidth: '100%', borderRightWidth: 0 },
     splitListHeader: { ...DESKTOP_PANEL_HEADER },
     splitListHeaderTitleRow: { ...DESKTOP_PANEL_TITLE_ROW },
     splitListHeaderTitle: { ...DESKTOP_PANEL_TITLE },

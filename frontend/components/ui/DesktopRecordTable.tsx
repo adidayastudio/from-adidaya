@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 
@@ -7,18 +7,21 @@ interface Column<Record> {
     label: string;
     minWidth: number;
     flex?: number;
+    align?: 'right';
     value: (record: Record) => string | undefined;
     prefix?: (record: Record) => string | undefined;
     suffix?: (record: Record) => string | undefined;
     sortValue?: (record: Record) => string | number | undefined;
     color?: (record: Record) => string | undefined;
+    renderCell?: (record: Record) => ReactNode;
 }
 
 interface TableProps<Record> {
     columns: Column<Record>[];
     records: Record[];
     isDark: boolean;
-    onSelect: (record: Record) => void;
+    onSelect?: (record: Record) => void;
+    isRowMuted?: (record: Record) => boolean;
 }
 
 export function tableToolbarSurface(isDark: boolean) {
@@ -29,20 +32,26 @@ export function tableToolbarSurface(isDark: boolean) {
     };
 }
 
-export function TableViewToggle({ table, isDark, onPress }: {
+export function TableViewToggle({ table, isDark, onPress, alternateView = 'table' }: {
     table: boolean;
+    alternateView?: 'table' | 'grid';
     isDark: boolean;
     onPress: () => void;
 }) {
+    const grid = alternateView === 'grid';
+    const label = grid
+        ? (table ? 'Switch to Card View' : 'Switch to Grid View')
+        : (table ? 'Switch to Side by Side' : 'Switch to Table View');
+
     return (
         <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel={table ? 'Switch to Side by Side' : 'Switch to Table View'}
+            accessibilityLabel={label}
             onPress={onPress}
             style={[DESKTOP_PANEL_ACTION, tableToolbarSurface(isDark)]}
         >
             <MaterialCommunityIcons
-                name={table ? 'table' : 'view-split-vertical'}
+                name={table ? (grid ? 'view-grid-outline' : 'table') : 'view-split-vertical'}
                 size={17}
                 color={isDark ? '#FFFFFF' : '#1C1C1E'}
             />
@@ -51,7 +60,7 @@ export function TableViewToggle({ table, isDark, onPress }: {
 }
 
 export function DesktopRecordTable<Record extends { id: string }>({
-    columns, records, isDark, onSelect,
+    columns, records, isDark, onSelect, isRowMuted,
 }: TableProps<Record>) {
     const [sort, setSort] = useState<{ index: number; ascending: boolean }>();
     const rows = useMemo(() => {
@@ -69,6 +78,7 @@ export function DesktopRecordTable<Record extends { id: string }>({
         });
     }, [columns, records, sort]);
 
+    const Row = onSelect ? TouchableOpacity : View;
     const textColor = isDark ? '#FFFFFF' : '#1C1C1E';
     const subtextColor = isDark ? '#A1A1A6' : '#6E6E73';
     const borderBottomColor = isDark ? '#2C2C2E' : '#DCDCE1';
@@ -87,7 +97,7 @@ export function DesktopRecordTable<Record extends { id: string }>({
                                     accessibilityRole="button"
                                     accessibilityLabel={selected ? `${column.label}, sorted ${direction}` : `Sort by ${column.label}`}
                                     onPress={() => setSort({ index, ascending: !selected || !sort?.ascending })}
-                                    style={styles.heading}
+                                    style={[styles.heading, column.align === 'right' && styles.alignRight]}
                                 >
                                     <Text numberOfLines={1} style={{ color: subtextColor, fontWeight: '600' }}>{column.label}</Text>
                                     <MaterialCommunityIcons
@@ -101,11 +111,13 @@ export function DesktopRecordTable<Record extends { id: string }>({
                     })}
                 </View>
                 {rows.map(record => (
-                    <TouchableOpacity
+                    <Row
                         key={record.id}
-                        accessibilityRole="button"
-                        onPress={() => onSelect(record)}
-                        activeOpacity={0.7}
+                        {...(onSelect ? {
+                            accessibilityRole: 'button' as const,
+                            onPress: () => onSelect(record),
+                            activeOpacity: 0.7,
+                        } : { role: 'row' as const })}
                         style={[styles.row, { borderBottomColor }]}
                     >
                         {columns.map((column, index) => {
@@ -114,6 +126,7 @@ export function DesktopRecordTable<Record extends { id: string }>({
                             return (
                                 <View key={column.label} style={[
                                     styles.cell,
+                                    column.align === 'right' && styles.alignRight,
                                     { flex: column.flex ?? 1, minWidth: column.minWidth },
                                 ]}>
                                     {!!prefix && (
@@ -121,16 +134,19 @@ export function DesktopRecordTable<Record extends { id: string }>({
                                             <Text style={[styles.code, { color: textColor }]}>{prefix}</Text>
                                         </View>
                                     )}
-                                    <Text
-                                        numberOfLines={1}
-                                        style={{
-                                            flexShrink: 1,
-                                            color: column.color?.(record) ?? textColor,
-                                            fontWeight: index === 0 ? '600' : '400',
-                                        }}
-                                    >
-                                        {column.value(record) || '—'}
-                                    </Text>
+                                    {column.renderCell ? column.renderCell(record) : (
+                                        <Text
+                                            numberOfLines={1}
+                                            style={{
+                                                flexShrink: 1,
+                                                textAlign: column.align,
+                                                color: column.color?.(record) ?? (isRowMuted?.(record) ? subtextColor : textColor),
+                                                fontWeight: index === 0 ? '600' : '400',
+                                            }}
+                                        >
+                                            {column.value(record) || '—'}
+                                        </Text>
+                                    )}
                                     {!!suffix && (
                                         <Text style={[styles.progress, {
                                             color: subtextColor,
@@ -142,7 +158,7 @@ export function DesktopRecordTable<Record extends { id: string }>({
                                 </View>
                             );
                         })}
-                    </TouchableOpacity>
+                    </Row>
                 ))}
             </View>
         </ScrollView>
@@ -174,5 +190,6 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         flexShrink: 0,
     },
+    alignRight: { justifyContent: 'flex-end' },
     heading: { flexDirection: 'row', alignItems: 'center', gap: 4 },
 });

@@ -1,3 +1,4 @@
+import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
     StyleSheet,
@@ -30,6 +31,7 @@ try {
 }
 
 interface CrewDirectoryTabProps {
+    showTable?: boolean;
     crewMembers: CrewMember[];
     projects: Project[];
     assignments?: Assignment[];
@@ -52,6 +54,7 @@ const ROLE_OPTIONS: { value: CrewRole | 'ALL'; label: string }[] = [
 ];
 
 export function CrewDirectoryTab({
+    showTable = false,
     crewMembers,
     projects,
     assignments = [],
@@ -368,6 +371,29 @@ export function CrewDirectoryTab({
     const rolePillLabel = selectedRole === 'ALL' ? 'All Roles' : (CREW_ROLE_LABELS[selectedRole as CrewRole] || selectedRole);
     const projectPillLabel = selectedProject === 'ALL' ? 'All Projects' : (selectedProject.split('-')[1] || selectedProject);
 
+    const searchExpanded = showSearch || search.length > 0;
+    const searchField = (
+        <View style={[s.searchBarRow, showTable && s.tableSearch, { backgroundColor: cardBg, borderColor: chipBorder }]}>
+            <Ionicons name="search-outline" size={15} color={subtextColor} style={{ marginRight: 8 }} />
+            <TextInput
+                autoFocus={!showTable}
+                style={[s.searchInput, { color: textColor, flex: 1 }]}
+                accessibilityLabel="Search crew"
+                placeholder={showTable ? "Search crew..." : "Search by name, role, project..."}
+                placeholderTextColor={subtextColor}
+                value={search}
+                onChangeText={setSearch}
+                autoCapitalize="none"
+                returnKeyType="search"
+            />
+            {search.length > 0 && (
+                <TouchableOpacity onPress={() => setSearch('')} style={{ padding: 4 }}>
+                    <Ionicons name="close-circle" size={16} color={subtextColor} />
+                </TouchableOpacity>
+            )}
+        </View>
+    );
+
     return (
         <View style={s.container}>
             {/* Top Summary Metrics Row - Tappable for filtering */}
@@ -477,7 +503,7 @@ export function CrewDirectoryTab({
             <View style={s.controlRow}>
                 {/* Project pill */}
                 <TouchableOpacity
-                    style={[s.controlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
+                    style={[s.controlPill, showTable && s.tableControlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
                     onPress={() => setIsProjectPickerVisible(true)}
                     activeOpacity={0.8}
                 >
@@ -489,7 +515,7 @@ export function CrewDirectoryTab({
 
                 {/* Role pill */}
                 <TouchableOpacity
-                    style={[s.controlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
+                    style={[s.controlPill, showTable && s.tableControlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
                     onPress={() => setIsRolePickerVisible(true)}
                     activeOpacity={0.8}
                 >
@@ -499,57 +525,53 @@ export function CrewDirectoryTab({
                     <Ionicons name="chevron-down" size={11} color={subtextColor} style={{ marginLeft: 2 }} />
                 </TouchableOpacity>
 
-                <View style={{ flex: 1 }} />
+                {showTable ? searchField : (
+                    <>
+                        <View style={{ flex: 1 }} />
 
-                {/* Search icon button */}
-                <TouchableOpacity
-                    style={[
-                        s.searchIconBtn,
-                        {
-                            backgroundColor: showSearch ? (isDark ? 'rgba(175,82,222,0.15)' : 'rgba(175,82,222,0.1)') : cardBg,
-                            borderColor: showSearch ? '#AF52DE' : chipBorder,
-                        }
-                    ]}
-                    onPress={() => {
-                        setShowSearch(prev => !prev);
-                        if (showSearch) setSearch('');
-                    }}
-                    activeOpacity={0.8}
-                >
-                    <Ionicons
-                        name={showSearch ? 'close' : 'search-outline'}
-                        size={16}
-                        color={showSearch ? '#AF52DE' : textColor}
-                    />
-                </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[
+                                s.searchIconBtn,
+                                {
+                                    backgroundColor: searchExpanded ? (isDark ? 'rgba(175,82,222,0.15)' : 'rgba(175,82,222,0.1)') : cardBg,
+                                    borderColor: searchExpanded ? '#AF52DE' : chipBorder,
+                                }
+                            ]}
+                            onPress={() => {
+                                setShowSearch(!searchExpanded);
+                                if (searchExpanded) setSearch('');
+                            }}
+                            activeOpacity={0.8}
+                        >
+                            <Ionicons
+                                name={searchExpanded ? 'close' : 'search-outline'}
+                                size={16}
+                                color={searchExpanded ? '#AF52DE' : textColor}
+                            />
+                        </TouchableOpacity>
+                    </>
+                )}
             </View>
 
-            {/* Collapsible search bar */}
-            {showSearch && (
-                <View style={[s.searchBarRow, { backgroundColor: cardBg, borderColor: chipBorder }]}>
-                    <Ionicons name="search-outline" size={15} color={subtextColor} style={{ marginRight: 8 }} />
-                    <TextInput
-                        autoFocus
-                        style={[s.searchInput, { color: textColor, flex: 1 }]}
-                        placeholder="Search by name, role, project..."
-                        placeholderTextColor={subtextColor}
-                        value={search}
-                        onChangeText={setSearch}
-                        autoCapitalize="none"
-                        returnKeyType="search"
-                    />
-                    {search.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearch('')} style={{ padding: 4 }}>
-                            <Ionicons name="close-circle" size={16} color={subtextColor} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-            )}
+            {!showTable && searchExpanded && searchField}
 
             {/* Crew List */}
             {filteredCrew.length > 0 ? (
                 <View style={s.listContainer}>
-                    {filteredCrew.map(member => {
+                    {showTable ? (
+                        <DesktopRecordTable
+                            isDark={isDark}
+                            records={filteredCrew}
+                            onSelect={onSelectMember}
+                            isRowMuted={member => member.status === 'INACTIVE'}
+                            columns={[
+                                { label: 'Name', minWidth: 150, value: member => member.name },
+                                { label: 'Role', minWidth: 115, value: member => CREW_ROLE_LABELS[member.role as CrewRole] || member.role },
+                                { label: 'Project', minWidth: 110, value: member => member.projectCode },
+                                { label: 'Status', minWidth: 95, value: member => member.status },
+                            ]}
+                        />
+                    ) : filteredCrew.map(member => {
                         const isSelected = member.id === selectedMemberId;
                         return (
                             <TouchableOpacity
@@ -953,6 +975,7 @@ const s = StyleSheet.create({
         borderWidth: 1,
         maxWidth: 100,
     },
+    tableControlPill: { maxWidth: 180, flexShrink: 0 },
     controlPillText: {
         fontSize: 13,
         fontWeight: '600',
@@ -989,6 +1012,7 @@ const s = StyleSheet.create({
         paddingHorizontal: 14,
         marginBottom: 10,
     },
+    tableSearch: { flex: 1, minWidth: 0, maxWidth: 260, height: 36, marginBottom: 0 },
     overlay: {
         flex: 1,
         backgroundColor: 'rgba(0,0,0,0.4)',
