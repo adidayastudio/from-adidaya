@@ -103,6 +103,7 @@ test('Finance publishes the current month and opens November while older history
         Date: class extends Date { constructor() { super(2026, 11, 3); } },
         useCallback: fn => fn, withTimeout: operation => operation,
         fetchGeneration: { current: 0 }, scopeGeneration: { current: 0 }, historyReadyRef: { current: false },
+        loadedPeriodsRef: { current: [] }, periodRequests: { current: new Map() }, setLoadedRequestPeriods() {},
         userId: 'me', tenantId: 'tenant', hasTeamAccess: false, orgPrefix: 'ADY',
         getFinanceDocumentRules: async tenant => { assert.equal(tenant, 'tenant'); rulesReads++; return {}; },
         fetchOrganizationDepartments: async () => { departmentReads++; return []; },
@@ -117,7 +118,7 @@ test('Finance publishes the current month and opens November while older history
         setHasFinanceData() {}, setHistoryReady() {}, setFundingSources() {}, setPettyCashPools() {}, setDocumentRules() {},
         setMePurchasing(update) { visibleRows = update(visibleRows); snapshots.push(Array.from(visibleRows, row => row.id)); recentPublished(); },
     };
-    vm.runInNewContext(ts.transpileModule(`exports.refresh = ${initializer('refreshData')}; exports.loadMonth = ${initializer('loadRequestMonth')};`, {
+    vm.runInNewContext(ts.transpileModule(`exports.refresh = ${initializer('refreshData')}; const fetchRequestPeriod = ${initializer('fetchRequestPeriod')}; exports.loadMonth = ${initializer('loadRequestMonth')};`, {
         compilerOptions: { target: ts.ScriptTarget.ES2020 },
     }).outputText, runtime);
     const refresh = runtime.exports.refresh();
@@ -129,6 +130,8 @@ test('Finance publishes the current month and opens November while older history
         assert.equal(rulesReads, 1);
         assert.equal(departmentReads, 1);
         await completes(runtime.exports.loadMonth('2026-11-01', '2026-12-01'));
+        await completes(runtime.exports.loadMonth('2026-11-01', '2026-12-01'));
+        assert.equal(calls.length, 3);
         assert.deepEqual(calls[2], ['2026-11-01', '2026-12-01']);
         assert.deepEqual(snapshots[1], ['recent', 'old']);
         assert.equal(runtime.historyReadyRef.current, false);

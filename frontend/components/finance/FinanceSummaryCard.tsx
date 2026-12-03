@@ -131,7 +131,7 @@ export function FinanceSummaryCard({
                             adjustsFontSizeToFit
                             style={[
                                 styles.subValue,
-                                { color: isDark ? '#FFFFFF' : '#1C1C1E' },
+                                { color: isDark ? '#FFFFFF' : '#1C1C1E', fontSize: subValue.length > 12 ? 12 : 14 },
                                 subValueStyle === 'positive' && { color: '#34C759' },
                                 subValueStyle === 'negative' && { color: '#FF3B30' }
                             ]}>

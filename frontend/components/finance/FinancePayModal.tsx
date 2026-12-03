@@ -24,6 +24,9 @@ import { PlatformIcon } from '@/components/ui/PlatformIcon';
 import { GlassView } from '@/components/ui/GlassView';
 import { LiquidDatePicker } from '../ui/LiquidDatePicker';
 import {
+    DEFAULT_FINANCE_GENERAL_SETTINGS,
+    FinanceGeneralSettings,
+    formatFinanceAmount,
     getFinanceBankAccounts,
     getFinancePaymentCycles,
     generateDocumentCode,
@@ -52,6 +55,7 @@ interface FinancePayModalProps {
     } | null;
     fundingSources: any[];
     isEmbedded?: boolean;
+    amountSettings?: FinanceGeneralSettings;
 }
 
 interface UploadedFile {
@@ -59,15 +63,8 @@ interface UploadedFile {
     name: string;
     mimeType?: string;
     base64?: string;
-}
-
-function formatCurrency(amount: number) {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(amount).replace('IDR', 'Rp');
+    file?: File;
+    uploadedPath?: string;
 }
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -79,7 +76,9 @@ export function FinancePayModal({
     request,
     fundingSources,
     isEmbedded = false,
+    amountSettings = DEFAULT_FINANCE_GENERAL_SETTINGS,
 }: FinancePayModalProps) {
+    const formatCurrency = (amount: number) => `${amountSettings.currencySymbol} ${formatFinanceAmount(amount, amountSettings)}`;
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const isSystemAlertActive = React.useRef(false);
@@ -92,6 +91,7 @@ export function FinancePayModal({
     const [partialAmount, setPartialAmount] = useState<string>('');
     const [proofs, setProofs] = useState<UploadedFile[]>([]);
     const [submitting, setSubmitting] = useState(false);
+    const [paymentError, setPaymentError] = useState('');
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [proofPickerVisible, setProofPickerVisible] = useState(false);
     const [fundingPickerVisible, setFundingPickerVisible] = useState(false);
@@ -155,13 +155,31 @@ export function FinancePayModal({
             setPartialAmount('');
             setProofs([]);
             setSubmitting(false);
+            setPaymentError('');
             isSystemAlertActive.current = false;
             getFinanceBankAccounts().then(setCompanyBankAccounts).catch(console.warn);
             getFinancePaymentCycles().then(setPaymentCycles).catch(console.warn);
         }
     }, [visible]);
 
+    const showPaymentError = (title: string, message: string) => {
+        if (Platform.OS === 'web') {
+            setPaymentError(message);
+            return;
+        }
+        isSystemAlertActive.current = true;
+        Alert.alert(title, message, [{
+            text: 'OK',
+            onPress: () => { setTimeout(() => { isSystemAlertActive.current = false; }, 800); },
+        }]);
+    };
+
     const pickProof = () => {
+        setPaymentError('');
+        if (Platform.OS === 'web') {
+            void handlePickDocument();
+            return;
+        }
         setProofPickerVisible(true);
     };
 
@@ -177,12 +195,13 @@ export function FinancePayModal({
                 const newFiles: UploadedFile[] = result.assets.map(asset => ({
                     uri: asset.uri,
                     name: asset.fileName || asset.uri.split('/').pop() || `image-${Date.now()}`,
-                    mimeType: asset.mimeType || 'image/jpeg',
+                    mimeType: asset.mimeType,
+                    file: asset.file,
                 }));
                 setProofs(prev => [...prev, ...newFiles]);
             }
         } catch (err) {
-            console.log("ImagePicker Error:", err);
+            showPaymentError('Payment Proof', err instanceof Error ? err.message : 'Could not open the photo library.');
         }
     };
 
@@ -198,12 +217,13 @@ export function FinancePayModal({
                 const newFiles: UploadedFile[] = result.assets.map(asset => ({
                     uri: asset.uri,
                     name: asset.name || asset.uri.split('/').pop() || `doc-${Date.now()}`,
-                    mimeType: asset.mimeType || 'application/pdf',
+                    mimeType: asset.mimeType,
+                    file: asset.file,
                 }));
                 setProofs(prev => [...prev, ...newFiles]);
             }
         } catch (err) {
-            console.log("DocumentPicker Error:", err);
+            showPaymentError('Payment Proof', err instanceof Error ? err.message : 'Could not open the file picker.');
         }
     };
 
@@ -251,100 +271,27 @@ export function FinancePayModal({
     };
 
     const handleConfirm = async () => {
-        if (!request) return;
-
+        if (!request || submitting) return;
+        setPaymentError('');
         if (payAmount <= 0) {
-            isSystemAlertActive.current = true;
-            Alert.alert('Invalid Amount', 'Please enter a payment amount greater than zero.', [
-                {
-                    text: 'OK',
-                    onPress: () => {
-                        setTimeout(() => {
-                            isSystemAlertActive.current = false;
-                        }, 800);
-                    }
-                }
-            ]);
+            showPaymentError('Invalid Amount', 'Please enter a payment amount greater than zero.');
             return;
         }
-
         if (payAmount > outstandingAmount) {
-            isSystemAlertActive.current = true;
-            Alert.alert('Invalid Amount', `Payment cannot exceed remaining ${formatCurrency(outstandingAmount)}.`, [
-                {
-                    text: 'OK',
-                    onPress: () => {
-                        setTimeout(() => {
-                            isSystemAlertActive.current = false;
-                        }, 800);
-                    }
-                }
-            ]);
+            showPaymentError('Invalid Amount', `Payment cannot exceed remaining ${formatCurrency(outstandingAmount)}.`);
             return;
         }
-
-        if (eligibleSources.length === 0) {
-            isSystemAlertActive.current = true;
-            Alert.alert('Error', 'No funding sources available.', [
-                {
-                    text: 'OK',
-                    onPress: () => {
-                        setTimeout(() => {
-                            isSystemAlertActive.current = false;
-                        }, 800);
-                    }
-                }
-            ]);
-            return;
-        }
-
         const selectedSource = eligibleSources[selectedIndex];
         if (!selectedSource) {
-            isSystemAlertActive.current = true;
-            Alert.alert('Missing Info', 'Please select a funding source.', [
-                {
-                    text: 'OK',
-                    onPress: () => {
-                        setTimeout(() => {
-                            isSystemAlertActive.current = false;
-                        }, 800);
-                    }
-                }
-            ]);
+            showPaymentError('Missing Info', 'Please select an available funding source.');
             return;
         }
-
         if ((selectedSource.balance || 0) < payAmount) {
-            isSystemAlertActive.current = true;
-            Alert.alert(
-                'Insufficient Balance',
-                `${selectedSource.name || 'This account'} has ${formatCurrency(selectedSource.balance || 0)}. Payment requires ${formatCurrency(payAmount)}.`,
-                [
-                    {
-                        text: 'OK',
-                        onPress: () => {
-                            setTimeout(() => {
-                                isSystemAlertActive.current = false;
-                            }, 800);
-                        }
-                    }
-                ]
-            );
+            showPaymentError('Insufficient Balance', `${selectedSource.name || 'This account'} has ${formatCurrency(selectedSource.balance || 0)}. Payment requires ${formatCurrency(payAmount)}.`);
             return;
         }
-
-        if (proofs.length === 0) {
-            isSystemAlertActive.current = true;
-            Alert.alert('Missing Proof', 'Payment proof is mandatory. Please attach at least one proof file.', [
-                {
-                    text: 'OK',
-                    onPress: () => {
-                        setTimeout(() => {
-                            isSystemAlertActive.current = false;
-                        }, 800);
-                    }
-                }
-            ]);
+        if (!proofs.length) {
+            showPaymentError('Missing Proof', 'Please attach at least one payment proof file.');
             return;
         }
 
@@ -352,7 +299,9 @@ export function FinancePayModal({
         try {
             const uploadedUrls: string[] = [];
             for (const file of proofs) {
-                uploadedUrls.push(await uploadFinanceAttachment(file, 'payment-proof'));
+                const path = await uploadFinanceAttachment(file, 'payment-proof');
+                uploadedUrls.push(path);
+                setProofs(current => current.map(proof => proof === file ? { ...proof, uploadedPath: path } : proof));
             }
 
             await onConfirm({
@@ -363,17 +312,7 @@ export function FinancePayModal({
             });
             onClose();
         } catch (error: any) {
-            isSystemAlertActive.current = true;
-            Alert.alert('Payment Failed', error.message || 'Could not process payment.', [
-                {
-                    text: 'OK',
-                    onPress: () => {
-                        setTimeout(() => {
-                            isSystemAlertActive.current = false;
-                        }, 800);
-                    }
-                }
-            ]);
+            showPaymentError('Payment Failed', error.message || 'Could not process payment.');
         } finally {
             setSubmitting(false);
         }
@@ -713,6 +652,11 @@ export function FinancePayModal({
                     </View>
                 )}
 
+                {!!paymentError && (
+                    <Text accessibilityRole="alert" style={{ color: isDark ? '#FF9A92' : '#B42318', paddingHorizontal: 20, paddingVertical: 8 }}>
+                        {paymentError}
+                    </Text>
+                )}
                 {/* Footer Actions */}
                 <View style={[s.footer, isEmbedded && { paddingBottom: 24 }]}>
                     <TouchableOpacity 

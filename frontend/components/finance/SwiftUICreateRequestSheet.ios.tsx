@@ -154,7 +154,8 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
     // 1. General Information State
     const [departments, setDepartments] = useState<OrganizationDepartmentItem[]>([]);
     const [projects, setProjects] = useState<any[]>([]);
-    const [targetIndex, setTargetIndex] = useState<number>(0);
+    const [targetKey, setTargetKey] = useState('');
+    const [targetsReady, setTargetsReady] = useState(false);
     const [neededByDate, setNeededByDate] = useState<Date>(new Date());
     const [categoryIndex, setCategoryIndex] = useState<number>(0);
     const [subCategoryIndex, setSubCategoryIndex] = useState<number>(0);
@@ -214,22 +215,19 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
     // ==========================================
 
     // Target (Project or Department) Options
-    const targetPickerOptions = useMemo(() => {
-        return [
-            'Select Project or Department',
-            ...projects.map(p => `Project: ${p.project_code} - ${p.project_name}`),
-            ...departments.map(d => `Dept: ${d.code ? `${d.code} - ` : ''}${d.name}`)
-        ];
-    }, [projects, departments]);
-
-    const selectedTarget = useMemo(() => {
-        if (targetIndex <= 0) return null;
-        if (targetIndex <= projects.length) {
-            return { type: 'project' as const, project: projects[targetIndex - 1] };
-        }
-        const dIdx = targetIndex - 1 - projects.length;
-        return departments[dIdx] ? { type: 'department' as const, department: departments[dIdx] } : null;
-    }, [targetIndex, projects, departments]);
+    const targets = useMemo(() => [
+        ...projects.map(project => ({
+            key: `project:${project.id}`, label: `Project: ${project.project_code} - ${project.project_name}`,
+            type: 'project' as const, project,
+        })),
+        ...departments.map(department => ({
+            key: `department:${department.id}`, label: `Dept: ${department.code ? `${department.code} - ` : ''}${department.name}`,
+            type: 'department' as const, department,
+        })),
+    ], [projects, departments]);
+    const targetPickerOptions = ['Select Project or Department', ...targets.map(target => target.label)];
+    const targetIndex = targets.findIndex(target => target.key === targetKey) + 1;
+    const selectedTarget = targets[targetIndex - 1];
 
     // Categories & Subcategories
     const activeCategoryOptions = useMemo(() => {
@@ -389,7 +387,7 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
 
     // Reset Form
     const resetCreateForm = () => {
-        setTargetIndex(0);
+        setTargetKey('');
         setRequestTitle('');
         setNeededByDate(new Date());
         setCategoryIndex(0);
@@ -422,14 +420,8 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
     };
 
     // Apply Edit Mode Request
-    const applyEditRequest = (req: any, fetchedDepts: OrganizationDepartmentItem[], fetchedCategories: FinanceCategory[], fetchedProjects: any[] = []) => {
-        if (req.project_id) {
-            const pIdx = fetchedProjects.findIndex(p => p.id === req.project_id);
-            if (pIdx >= 0) setTargetIndex(pIdx + 1);
-        } else if (req.department_id) {
-            const dIdx = fetchedDepts.findIndex(d => d.id === req.department_id);
-            if (dIdx >= 0) setTargetIndex(fetchedProjects.length + dIdx + 1);
-        }
+    const applyEditRequest = (req: any, fetchedCategories: FinanceCategory[]) => {
+        setTargetKey(req.project_id ? `project:${req.project_id}` : req.department_id ? `department:${req.department_id}` : '');
 
         if (isReimburse && req.date) {
             setInvoicePrintedDate(new Date(req.date));
@@ -509,6 +501,9 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
     // Fetch setup & data on open
     useEffect(() => {
         if (!isOpened) return;
+        let active = true;
+        setTargetsReady(false);
+        if (!editRequest) resetCreateForm();
 
         Promise.all([
             fetchOrganizationDepartments(),
@@ -520,6 +515,7 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
             fetchBeneficiaryAccounts(),
             fetchProjects(),
         ]).then(([depts, cats, taxes, terms, fields, docs, beneficiaries, projs]) => {
+            if (!active) return;
             setDepartments(depts);
             setCategoriesList(cats);
             setTaxRulesList(taxes);
@@ -530,7 +526,7 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
             setProjects(projs);
 
             if (editRequest) {
-                applyEditRequest(editRequest, depts, cats, projs);
+                applyEditRequest(editRequest, cats);
                 const taxOptions = [{ ...SYSTEM_FALLBACK_TAX }, ...taxes.filter(tax => tax.active !== false)];
                 const termOptions = [{ ...SYSTEM_FALLBACK_PAYMENT_TERM }, ...terms.filter(term => term.status === 'active')];
                 setTaxRuleIndex(Math.max(0, taxOptions.findIndex(tax => tax.id === editRequest.tax_rule_id)));
@@ -538,10 +534,12 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
                 setDiscountTypeIndex(editRequest.discount_type === 'PERCENT' ? 1 : editRequest.discount_type === 'FIXED' ? 2 : 0);
                 setDiscountValue(String(editRequest.discount_value ?? editRequest.discount_amount ?? ''));
                 if (editRequest.invoice_date) setInvoicePrintedDate(new Date(editRequest.invoice_date));
-            } else {
-                resetCreateForm();
             }
-        }).catch(err => console.error("Error loading PR setup data:", err));
+            setTargetsReady(true);
+        }).catch(err => {
+            if (active) Alert.alert('Error', err.message || 'Could not load finance form options.');
+        });
+        return () => { active = false; };
     }, [isOpened, editRequest?.id]);
 
     // Reset subcategory when category changes
@@ -704,7 +702,7 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
 
     const handleSaveOrSubmit = async (asDraft = false) => {
         if (submitInFlight.current) return;
-        if (!selectedTarget) {
+        if (!targetsReady || !selectedTarget) {
             Alert.alert('Selection Required', 'Please select a Project or Department for this request.');
             return;
         }
@@ -1010,7 +1008,7 @@ export const SwiftUICreateRequestSheet: React.FC<SwiftUICreateRequestSheetProps>
                                 label="Project / Dept"
                                 options={targetPickerOptions}
                                 selectedIndex={targetIndex}
-                                onOptionSelected={(e) => setTargetIndex(e.nativeEvent.index)}
+                                onOptionSelected={(e) => { if (targetsReady) setTargetKey(targets[e.nativeEvent.index - 1]?.key ?? ''); }}
                                 variant="menu"
                                 color={nativeControlTextColor}
                                 modifiers={menuControlModifiers}

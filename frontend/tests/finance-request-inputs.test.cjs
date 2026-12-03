@@ -101,14 +101,18 @@ function uploader(platform = 'web', readFailure = false) {
         'react-native': { Platform: { OS: platform } },
         'expo-file-system/legacy': { EncodingType: { Base64: 'base64' }, readAsStringAsync: async uri => { reads.push(uri); if (readFailure) throw Error('Read failed'); return 'native-base64'; } },
         'base64-arraybuffer': { encode: bytes => Buffer.from(bytes).toString('base64') },
-        './api/finance': { uploadFinanceFileBase64: async (...args) => { writes.push(args); return 'saved/attachment'; } }
+        './api/finance': {
+            uploadFinanceFile: async (...args) => { writes.push(args); return 'saved/attachment'; },
+            uploadFinanceFileBase64: async (...args) => { writes.push(args); return 'saved/attachment'; },
+        }
     }, { fetch: async uri => { reads.push(uri); if (readFailure) throw Error('Read failed'); return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }; } });
     return { api, writes, reads };
 }
 test('web blob PDF is uploaded with original filename extension and MIME', async () => {
     const { api, writes } = uploader();
     assert.equal(await api.uploadFinanceAttachment({ uri: 'blob:temporary', name: 'invoice.PDF', mimeType: 'application/pdf' }, 'purchase'), 'saved/attachment');
-    assert.deepEqual(writes[0], ['AQID', 'pdf', 'application/pdf', 'purchase']);
+    assert.deepEqual(Array.from(new Uint8Array(writes[0][0])), [1, 2, 3]);
+    assert.deepEqual(writes[0].slice(1), ['pdf', 'application/pdf', 'purchase']);
 });
 test('web data image and native content PDF are persisted as file contents', async () => {
     const web = uploader();

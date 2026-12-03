@@ -140,28 +140,49 @@ export async function saveFinanceGeneralSettings(settings: FinanceGeneralSetting
     }
 }
 
-/**
- * Applies decimal precision and rounding method to a numeric value
- */
+/** Applies the configured precision before an amount is displayed or approved. */
+export function roundFinanceAmount(amount: number, precision: number, roundingMethod: RoundingMethod): number {
+    if (roundingMethod === 'none' || !Number.isFinite(amount)) return amount;
+    const factor = Math.pow(10, precision);
+    const [coefficient, exponent = '0'] = String(amount).split('e');
+    const scaled = Number(`${coefficient}e${Number(exponent) + precision}`);
+    if (roundingMethod === 'down') return Math.floor(scaled) / factor;
+    if (roundingMethod === 'up') return Math.ceil(scaled) / factor;
+    return Math.round(scaled) / factor;
+}
+
+/** Parses typed amounts. Stored/database numerics should be read with Number instead. */
+export function parseFinanceAmountInput(value?: string): number {
+    const input = value?.trim() ?? '';
+    const indonesian = /^\d{1,3}(\.\d{3})+(,\d{1,20})?$/;
+    const english = /^\d{1,3}(,\d{3})+\.\d{1,20}$/;
+    if (indonesian.test(input)) return Number(input.replace(/\./g, '').replace(',', '.'));
+    if (english.test(input)) return Number(input.replace(/,/g, ''));
+    // With no explicit grouping, the lone separator is the decimal mark.
+    if (/^\d+([.,]\d{1,20})?$/.test(input)) return Number(input.replace(',', '.'));
+    return NaN;
+}
+
+export function formatFinanceAmount(
+    amount: number,
+    settings: FinanceGeneralSettings = DEFAULT_FINANCE_GENERAL_SETTINGS,
+    useGrouping = true
+): string {
+    const { decimalPrecision, roundingMethod } = settings;
+    const rounded = roundFinanceAmount(amount, decimalPrecision, roundingMethod);
+    return rounded.toLocaleString('id-ID', {
+        useGrouping,
+        maximumFractionDigits: roundingMethod === 'none' ? 20 : decimalPrecision,
+    });
+}
+
 export function calculateFormattedAmount(
     amount: number,
     symbol: string,
     precision: number,
     roundingMethod: RoundingMethod
 ): string {
-    const factor = Math.pow(10, precision);
-    let roundedValue = amount;
-
-    if (roundingMethod === 'standard') {
-        roundedValue = Math.round(amount * factor) / factor;
-    } else if (roundingMethod === 'down') {
-        roundedValue = Math.floor(amount * factor) / factor;
-    } else if (roundingMethod === 'up') {
-        roundedValue = Math.ceil(amount * factor) / factor;
-    } else if (roundingMethod === 'none') {
-        roundedValue = amount;
-    }
-
+    const roundedValue = roundFinanceAmount(amount, precision, roundingMethod);
     let formatted: string;
     if (roundingMethod === 'none') {
         const str = String(amount);

@@ -6,6 +6,10 @@ const ts = require('typescript');
 function load(file, db, extras = {}) {
     const context = { exports: {}, Date, Math, Number, Set, console, require: name => {
         if (name === '../supabase') return { supabase: db };
+        if (name === './financeSetup') {
+            const settings = load('lib/api/financeSetup.ts');
+            return { ...settings, getFinanceGeneralSettings: async () => settings.DEFAULT_FINANCE_GENERAL_SETTINGS };
+        }
         if (name === '../financePayments') return load('lib/financePayments.ts', db);
         if (name === './financeAttachments') return load('lib/financeAttachments.ts', db);
         if (name === '../financeRequestPresentation') return load('lib/financeRequestPresentation.ts', db);
@@ -41,7 +45,13 @@ function database(row) {
         let updates;
         const query = { select() { return this; }, eq() { return this; }, is() { return this; },
             update(payload) { updates = payload; return this; },
-            single: async () => ({ data: table === 'funding_sources' ? { id: 'fund' } : row, error: null }),
+            single: async () => {
+                if (updates) {
+                    writes.push({ table, updates });
+                    return { data: { ...row, ...updates, id: 'request' }, error: null };
+                }
+                return { data: table === 'funding_sources' ? { id: 'fund' } : row, error: null };
+            },
             maybeSingle: async () => { if (updates) writes.push({ table, updates }); return { data: { id: 'request' }, error: null }; },
             then(resolve) { if (updates) writes.push({ table, updates }); return Promise.resolve({ error: null }).then(resolve); },
         }; return query;
@@ -68,6 +78,20 @@ for (const type of ['purchasing', 'reimbursement']) {
         assert.equal(db.writes.length, 1);
     });
 }
+test('admin correction updates the approved total and a later ordinary edit preserves it', async () => {
+    const db = database({ approval_status: 'APPROVED', approved_amount: 7175999997, notes: '' });
+    const api = load('lib/api/finance.ts', db);
+    const corrected = await api.updatePurchasingRequest('user', 'request', {
+        adminEdit: true, amount: 7176000, approved_amount: 7176000, payment_records: [],
+    });
+    assert.equal(corrected.approved_amount, 7176000);
+    const nextDb = database(corrected);
+    await load('lib/api/finance.ts', nextDb).updatePurchasingRequest('user', 'request', {
+        adminEdit: true, title: 'Corrected title', amount: 7176000, payment_records: [],
+    });
+    assert.equal('approved_amount' in nextDb.writes[0].updates, false);
+});
+
 test('a subsequent Pay appends the next installment without losing earlier proof/amount/date', async () => {
     const presentation = load('lib/financeRequestPresentation.ts');
     const old = payment('first', 30, '2026-10-01');
@@ -87,4 +111,36 @@ test('normal field edits preserve existing payment records', async () => {
     const db = database({ notes: presentation.writePurchasingNotes('Original notes', { payment_records: [payment('existing', 30)] }) });
     await load('lib/api/finance.ts', db).updatePurchasingRequest('user', 'request', { title: 'Corrected title', amount: 100, notes: 'Updated notes' });
     assert.equal(presentation.readPurchasingNotes(db.writes[0].updates.notes).commercial.payment_records[0].amount, 30);
+});
+
+test('reimbursement approval preserves a corrected amount and falls back to the requested amount only when omitted', async () => {
+    const db = database({ amount: 125000.50 });
+    const api = load('lib/api/finance.ts', db);
+    await api.updateReimburseStatus('reimburse', { status: 'APPROVED', approved_amount: 117499.9997 });
+    assert.equal(db.writes.at(-1).updates.approved_amount, 117500);
+    await api.updateReimburseStatus('reimburse', { status: 'APPROVED' });
+    assert.equal(db.writes.at(-1).updates.approved_amount, 125000.50);
+    await assert.rejects(api.updateReimburseStatus('reimburse', { status: 'APPROVED', approved_amount: -5 }), /valid approved amount/);
+    assert.equal(db.writes.length, 2);
+});
+
+test('Finance uses the configured rounding without showing fractional artifacts', () => {
+    const setup = load('lib/api/financeSetup.ts');
+    const defaults = setup.DEFAULT_FINANCE_GENERAL_SETTINGS;
+    assert.equal(setup.formatFinanceAmount(117499.9997, defaults), '117.500');
+    assert.equal(setup.formatFinanceAmount(1.005, defaults, false), '1,01');
+    assert.equal(setup.roundFinanceAmount(1.15, 2, 'down'), 1.15);
+    assert.equal(setup.roundFinanceAmount(100.9997, 2, 'down'), 100.99);
+    assert.equal(setup.roundFinanceAmount(100.9997, 0, 'up'), 101);
+    assert.equal(setup.formatFinanceAmount(100.9997, { ...defaults, roundingMethod: 'none' }), '100,9997');
+});
+
+test('approval inputs preserve decimal marks in Indonesian and English amounts', () => {
+    const setup = load('lib/api/financeSetup.ts');
+    for (const input of ['717599,9997', '717599.9997', '717.599,9997', '717,599.9997']) {
+        assert.equal(setup.parseFinanceAmountInput(input), 717599.9997);
+    }
+    assert.equal(setup.parseFinanceAmountInput('717.600'), 717600);
+    assert.equal(setup.roundFinanceAmount(setup.parseFinanceAmountInput('717.599,9997'), 2, 'standard'), 717600);
+    assert.ok(Number.isNaN(setup.parseFinanceAmountInput('7.17.59')));
 });

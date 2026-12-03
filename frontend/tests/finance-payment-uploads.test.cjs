@@ -16,7 +16,7 @@ for (const [file, start, end, result, input] of cases) {
         const block = source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
         let fail = false;
         let writes = 0;
-        const context = { exports: {}, require: name => {
+        const context = { exports: {}, setProofs() {}, require: name => {
             if (name === 'react-native') return { Platform: { OS: 'web' } };
             if (name === './api/finance') return { uploadFinanceFileBase64: async () => {
                 writes++;

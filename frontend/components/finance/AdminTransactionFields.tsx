@@ -10,6 +10,10 @@ export function AdminTransactionFields({ editor, disabled }: { editor: AdminTran
     const input = { color, padding: 12, borderRadius: 10, backgroundColor: 'rgba(120,120,128,0.12)' };
     return <View style={{ gap: 16, padding: 16, borderRadius: 16, backgroundColor: resolvedTheme === 'dark' ? '#242424' : '#FFFFFF', marginBottom: 16 }}>
         <Text style={{ color, fontSize: 16, fontWeight: '600' }}>Payment Details</Text>
+        {editor.canEditApprovedAmount && <View style={{ gap: 6 }}>
+            <Text style={{ color }}>Approved Amount</Text>
+            <TextInput accessibilityLabel="Approved Amount" value={editor.approvedAmount} onChangeText={editor.updateApprovedAmount} keyboardType="decimal-pad" editable={!disabled} style={input} />
+        </View>}
         <Text style={{ color }}>Total Paid: {money(editor.paid)}</Text>
         <Text style={{ color: editor.paid > editor.total ? '#FF3B30' : color }}>Remaining: {money(editor.remaining)}</Text>
         {editor.payments.map((payment, index) => <View key={payment.id} style={{ gap: 10, paddingTop: 16, borderTopWidth: 1, borderTopColor: 'rgba(120,120,128,0.2)' }}>

@@ -68,6 +68,7 @@ export interface FinanceContextType {
     loadError: string | null;
     hasFinanceData: boolean;
     refreshData: () => Promise<void>;
+    loadedRequestPeriods: { start: string; end: string }[];
     loadRequestMonth: (start: string, end: string) => Promise<void>;
     addPurchasingRequest: (payload: PurchasingRequest) => Promise<any>;
     addReimburseRequest: (payload: ReimburseRequest) => Promise<any>;
@@ -95,11 +96,34 @@ export interface FinanceContextType {
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
 
+type FinanceCache = {
+    purchases: any[];
+    reimbursements: any[];
+    loadedPeriods: { start: string; end: string }[];
+    currentMonth: string | null;
+    complete: boolean;
+};
+const currentMonthKey = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+};
+
+function readFinanceCache(key: string | null): FinanceCache | null {
+    if (!key || typeof window === 'undefined') return null;
+    try {
+        const value = JSON.parse(window.sessionStorage.getItem(key) || 'null');
+        return value && Array.isArray(value.purchases) && Array.isArray(value.reimbursements)
+            && Array.isArray(value.loadedPeriods) ? value : null;
+    } catch {
+        return null;
+    }
+}
+
 const withTimeout = async <T,>(operation: PromiseLike<T>, timeout = 20000): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         return await Promise.race([operation, new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error('Finance data took too long to load. Check your connection and retry.')), timeout);
+            timer = setTimeout(() => reject(new Error('Finance request timed out.')), timeout);
         })]);
     } finally {
         if (timer) clearTimeout(timer);
@@ -138,6 +162,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const historyReadyRef = useRef(false);
     const [hasFinanceData, setHasFinanceData] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [loadedRequestPeriods, setLoadedRequestPeriods] = useState<FinanceCache['loadedPeriods']>([]);
+    const loadedPeriodsRef = useRef<FinanceCache['loadedPeriods']>([]);
+    const periodRequests = useRef(new Map<string, Promise<void>>());
+    const [hydratedCacheKey, setHydratedCacheKey] = useState<string | null>(null);
 
     const [hasCloudConsolidation, setHasCloudConsolidation] = useState(false);
     const isPurchasingConsolidationEnabled = useMemo(() => {
@@ -165,28 +193,60 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const userId = user?.id;
     const tenantId = activeTenant?.id;
+    const cacheKey = userId && tenantId ? `finance-requests-v1:${userId}:${tenantId}:${hasTeamAccess ? 'team' : 'me'}` : null;
+    const previousCacheKey = useRef<string | null>(null);
     const fetchGeneration = useRef(0);
     const scopeGeneration = useRef(0);
     useEffect(() => {
         fetchGeneration.current++;
         scopeGeneration.current++;
-        historyReadyRef.current = false;
-        setHistoryReady(false);
-        setHasFinanceData(false);
+        // Never hydrate another account or workspace's requests.
+        if (previousCacheKey.current && previousCacheKey.current !== cacheKey && typeof window !== 'undefined') {
+            try { window.sessionStorage.removeItem(previousCacheKey.current); } catch {}
+        }
+        previousCacheKey.current = cacheKey;
+        const cached = readFinanceCache(cacheKey);
+        const complete = !!cached?.complete;
+        const purchases = cached?.purchases ?? [];
+        const reimbursements = cached?.reimbursements ?? [];
+        loadedPeriodsRef.current = cached?.loadedPeriods ?? [];
+        periodRequests.current.clear();
+        setLoadedRequestPeriods(loadedPeriodsRef.current);
+        setHydratedCacheKey(cacheKey);
+        historyReadyRef.current = complete;
+        setHistoryReady(complete);
+        setHasFinanceData(complete || cached?.currentMonth === currentMonthKey());
         setLoadError(null);
-        setMePurchasing([]);
-        setMeReimbursement([]);
-        setTeamPurchasing([]);
-        setTeamReimbursement([]);
+        setMePurchasing(hasTeamAccess ? purchases.filter(row => row.created_by === userId) : purchases);
+        setMeReimbursement(hasTeamAccess ? reimbursements.filter(row => row.user_id === userId) : reimbursements);
+        setTeamPurchasing(hasTeamAccess ? purchases : []);
+        setTeamReimbursement(hasTeamAccess ? reimbursements : []);
         setConsolidations([]);
         setFundingSources([]);
         setPettyCashPools([]);
         setHasCloudConsolidation(false);
         setDocumentRules(DEFAULT_FINANCE_DOCUMENT_RULES);
         return () => { fetchGeneration.current++; scopeGeneration.current++; };
-    }, [userId, tenantId, hasTeamAccess, orgPrefix]);
+    }, [userId, tenantId, hasTeamAccess, orgPrefix, cacheKey]);
 
-    const loadRequestMonth = useCallback(async (start: string, end: string) => {
+    useEffect(() => {
+        if (!cacheKey || hydratedCacheKey !== cacheKey || typeof window === 'undefined') return;
+        if (!hasFinanceData && !loadedRequestPeriods.length) return;
+        try {
+            const snapshot: FinanceCache = {
+                purchases: hasTeamAccess ? teamPurchasing : mePurchasing,
+                reimbursements: hasTeamAccess ? teamReimbursement : meReimbursement,
+                loadedPeriods: loadedRequestPeriods,
+                currentMonth: hasFinanceData ? currentMonthKey() : null,
+                complete: historyReady,
+            };
+            window.sessionStorage.setItem(cacheKey, JSON.stringify(snapshot));
+        } catch {
+            // In-memory requests remain available when browser storage is unavailable or full.
+        }
+    }, [cacheKey, hydratedCacheKey, hasFinanceData, historyReady, hasTeamAccess, loadedRequestPeriods, teamPurchasing, teamReimbursement, mePurchasing, meReimbursement]);
+
+    const fetchRequestPeriod = useCallback(async (start: string, end: string) => {
         if (!userId || historyReadyRef.current) return;
         const scope = scopeGeneration.current;
         const options = {
@@ -213,7 +273,23 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setTeamPurchasing(current => mergeMonth(current, purchases));
             setTeamReimbursement(current => mergeMonth(current, reimbursements));
         }
+        loadedPeriodsRef.current = [...loadedPeriodsRef.current, { start, end }];
+        setLoadedRequestPeriods(loadedPeriodsRef.current);
     }, [userId, hasTeamAccess, orgPrefix, tenantId]);
+
+    const loadRequestMonth = useCallback(async (start: string, end: string) => {
+        if (historyReadyRef.current || loadedPeriodsRef.current.some(period => period.start <= start && period.end >= end)) return;
+        const key = `${start}:${end}`;
+        const running = periodRequests.current.get(key);
+        if (running) return running;
+        const operation = fetchRequestPeriod(start, end);
+        periodRequests.current.set(key, operation);
+        try {
+            await operation;
+        } finally {
+            if (periodRequests.current.get(key) === operation) periodRequests.current.delete(key);
+        }
+    }, [fetchRequestPeriod]);
 
     const refreshData = useCallback(async (background = false) => {
         const run = ++fetchGeneration.current;
@@ -440,11 +516,46 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await refreshData();
     };
 
+    const publishEditedRequest = async (type: 'purchasing' | 'reimbursement', id: string, saved: any, payload: any) => {
+        const scope = scopeGeneration.current;
+        const setPersonal = type === 'purchasing' ? setMePurchasing : setMeReimbursement;
+        const setTeam = type === 'purchasing' ? setTeamPurchasing : setTeamReimbursement;
+        const apply = (row: any, hydrated: boolean) => {
+            const replace = (current: any[]) => current.map(item => {
+                if (item.id !== id) return item;
+                if (hydrated) return row;
+                return {
+                    ...item, ...row,
+                    title: row.description ?? item.title,
+                    status: item.status,
+                    notes: payload.notes,
+                    items: payload.items ?? item.items,
+                    invoices: payload.invoices ?? item.invoices,
+                };
+            });
+            setPersonal(replace);
+            setTeam(replace);
+        };
+        // A confirmed parent write is available immediately, even when the follow-up read is slow.
+        apply(saved, false);
+        try {
+            const fetchRequest = type === 'purchasing' ? fetchPurchasingRequests : fetchReimburseRequests;
+            const [row] = await withTimeout(fetchRequest(userId!, hasTeamAccess, orgPrefix, undefined, undefined, { requestId: id }), 6000);
+            if (row && scope === scopeGeneration.current) apply(row, true);
+        } catch (error) {
+            console.warn('Finance transaction saved; its details could not be reloaded:', error);
+        }
+    };
+
     const updatePurchasingRequest = async (id: string, payload: PurchasingRequest & { category?: string; vendor_name?: string; status?: string; statusTag?: string; isDraft?: boolean }) => {
         if (!user) return null;
         const res = await updatePurchasingRequestApi(user.id, id, payload);
-        
-        void refreshData(true);
+
+        if ((payload as any).adminEdit) {
+            void publishEditedRequest('purchasing', id, res, payload);
+        } else {
+            void refreshData(true);
+        }
         // Keep task synchronization out of the request save confirmation.
         void (async () => {
             if (!payload.isDraft && !(payload as any).adminEdit) {
@@ -464,8 +575,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const updateReimburseRequest = async (id: string, payload: ReimburseRequest & { details?: any; statusTag?: string; isDraft?: boolean }) => {
         if (!user) return null;
         const res = await updateReimburseRequestApi(user.id, id, payload);
-        
-        void refreshData(true);
+
+        if ((payload as any).adminEdit) {
+            void publishEditedRequest('reimbursement', id, res, payload);
+        } else {
+            void refreshData(true);
+        }
         // Keep task synchronization out of the request save confirmation.
         void (async () => {
             if (!payload.isDraft && !(payload as any).adminEdit) {
@@ -610,6 +725,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             hasFinanceData,
             loadError,
             refreshData,
+            loadedRequestPeriods,
             loadRequestMonth,
             addPurchasingRequest,
             addReimburseRequest,
@@ -662,6 +778,7 @@ const DEFAULT_FINANCE_CONTEXT: FinanceContextType = {
     hasFinanceData: false,
     loadError: null,
     refreshData: async () => {},
+    loadedRequestPeriods: [],
     loadRequestMonth: async () => {},
     addPurchasingRequest: async () => null,
     addReimburseRequest: async () => null,

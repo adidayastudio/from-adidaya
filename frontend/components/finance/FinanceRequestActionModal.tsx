@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/context/ThemeContext';
+import { DEFAULT_FINANCE_GENERAL_SETTINGS, FinanceGeneralSettings, formatFinanceAmount, parseFinanceAmountInput, roundFinanceAmount } from '@/lib/api/financeSetup';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
@@ -16,15 +17,13 @@ interface FinanceRequestActionModalProps {
         ref?: string;
         amount?: number | string;
     } | null;
-    fixedApprovalAmount?: boolean;
     isEmbedded?: boolean;
+    amountSettings?: FinanceGeneralSettings;
 }
 
-function formatAmountInput(amount: number | string | undefined) {
-    if (amount === undefined || amount === null) return '';
-    if (typeof amount === 'number') return String(amount);
-    const cleaned = String(amount).replace(/[^0-9]/g, '');
-    return cleaned;
+function formatAmountInput(amount: number | string | undefined, settings: FinanceGeneralSettings) {
+    if (amount === undefined || amount === null || !Number.isFinite(Number(amount))) return '';
+    return formatFinanceAmount(Number(amount), settings, false);
 }
 
 export function FinanceRequestActionModal({
@@ -33,8 +32,8 @@ export function FinanceRequestActionModal({
     onConfirm,
     type,
     request,
-    fixedApprovalAmount = false,
     isEmbedded = false,
+    amountSettings = DEFAULT_FINANCE_GENERAL_SETTINGS,
 }: FinanceRequestActionModalProps) {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
@@ -42,6 +41,7 @@ export function FinanceRequestActionModal({
     const subtextColor = isDark ? '#A1A1A6' : '#8E8E93';
 
     const [reason, setReason] = useState('');
+    const [actionError, setActionError] = useState('');
     const [approvedAmount, setApprovedAmount] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [nativeAlertShown, setNativeAlertShown] = useState(false);
@@ -57,7 +57,10 @@ export function FinanceRequestActionModal({
     };
 
     const needsReason = type === 'reject' || type === 'revision';
-    const needsAmount = type === 'approve' && !fixedApprovalAmount;
+    const needsAmount = type === 'approve';
+    const normalizeAmount = (value?: string) => roundFinanceAmount(
+        parseFinanceAmountInput(value), amountSettings.decimalPrecision, amountSettings.roundingMethod
+    );
 
     const showNativeAlert = () => {
         if (!request) return;
@@ -82,8 +85,8 @@ export function FinanceRequestActionModal({
                     {
                         text: 'Approve',
                         onPress: async (amount?: string) => {
-                            const parsedAmount = parseInt(amount?.replace(/[^0-9]/g, '') || '', 10);
-                            if (!parsedAmount || parsedAmount <= 0) {
+                            const parsedAmount = normalizeAmount(amount);
+                            if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
                                 Alert.alert('Invalid Amount', 'Please enter a valid approved amount.', [{ text: 'OK', onPress: handleDismiss }]);
                                 return;
                             }
@@ -97,8 +100,8 @@ export function FinanceRequestActionModal({
                     },
                 ],
                 'plain-text',
-                formatAmountInput(request.amount),
-                'numeric'
+                formatAmountInput(request.amount, amountSettings),
+                'decimal-pad'
             );
         } else if (needsReason) {
             Alert.prompt(
@@ -135,7 +138,6 @@ export function FinanceRequestActionModal({
                 title,
                 `${subText}\n\n${type === 'delete' ? 'This action cannot be undone. Are you sure you want to delete this request?' :
                     type === 'pay' ? 'Confirm that payment has been processed for this request.' :
-                        type === 'approve' ? `Approve the full reimbursement amount of Rp${Number(request.amount || 0).toLocaleString('id-ID')}?` :
                         type === 'cancelSubmit' ? 'Withdraw this request to Draft so it can be edited?' :
                         'Submit this request for review?'
                 }`,
@@ -146,7 +148,7 @@ export function FinanceRequestActionModal({
                         onPress: handleDismiss,
                     },
                     {
-                        text: type === 'delete' ? 'Delete' : type === 'pay' ? 'Confirm' : type === 'approve' ? 'Approve' : type === 'cancelSubmit' ? 'Withdraw' : 'Submit',
+                        text: type === 'delete' ? 'Delete' : type === 'pay' ? 'Confirm' : type === 'cancelSubmit' ? 'Withdraw' : 'Submit',
                         style: type === 'delete' ? 'destructive' : 'default',
                         onPress: async () => {
                             try {
@@ -171,7 +173,8 @@ export function FinanceRequestActionModal({
                 }
             } else {
                 setReason('');
-                setApprovedAmount(formatAmountInput(request.amount));
+                setActionError('');
+                setApprovedAmount(formatAmountInput(request.amount, amountSettings));
                 setSubmitting(false);
             }
         } else {
@@ -180,16 +183,17 @@ export function FinanceRequestActionModal({
     }, [visible, request, isEmbedded]);
 
     const handleConfirm = async () => {
+        setActionError('');
         if (needsReason && !reason.trim()) {
-            Alert.alert('Reason Required', 'Please provide a reason for this action.');
+            setActionError('Please provide a reason for this action.');
             return;
         }
 
         let parsedAmount: number | undefined;
         if (needsAmount) {
-            parsedAmount = parseInt(approvedAmount.replace(/[^0-9]/g, ''), 10);
-            if (!parsedAmount || parsedAmount <= 0) {
-                Alert.alert('Invalid Amount', 'Please enter a valid approved amount.');
+            parsedAmount = normalizeAmount(approvedAmount);
+            if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+                setActionError('Please enter a valid approved amount.');
                 return;
             }
         }
@@ -202,7 +206,7 @@ export function FinanceRequestActionModal({
             });
             onClose();
         } catch (error: any) {
-            Alert.alert('Error', error.message || 'Failed to perform action.');
+            setActionError(error.message || 'Failed to perform action.');
         } finally {
             setSubmitting(false);
         }
@@ -246,12 +250,18 @@ export function FinanceRequestActionModal({
                     <View style={s.section}>
                         <Text style={[s.label, { color: subtextColor }]}>APPROVED AMOUNT</Text>
                         <View style={[s.amountRow, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)' }]}>
-                            <Text style={[s.currency, { color: subtextColor }]}>Rp</Text>
+                            <Text style={[s.currency, { color: subtextColor }]}>{amountSettings.currencySymbol}</Text>
                             <TextInput
                                 style={[s.amountInput, { color: textColor }]}
                                 value={approvedAmount}
                                 onChangeText={setApprovedAmount}
-                                keyboardType="numeric"
+                                onBlur={() => {
+                                    const normalized = normalizeAmount(approvedAmount);
+                                    if (Number.isFinite(normalized)) {
+                                        setApprovedAmount(formatAmountInput(normalized, amountSettings));
+                                    }
+                                }}
+                                keyboardType="decimal-pad"
                                 placeholder="0"
                                 placeholderTextColor={subtextColor}
                                 autoFocus
@@ -281,16 +291,20 @@ export function FinanceRequestActionModal({
                     </View>
                 )}
 
-                {(type === 'delete' || type === 'pay' || type === 'submit' || type === 'cancelSubmit' || (type === 'approve' && !needsAmount)) && (
+                {!needsAmount && !needsReason && (
                     <Text style={[s.confirmText, isEmbedded && { textAlign: 'left' }, { color: textColor }]}>
                         {type === 'delete' && 'This action cannot be undone. Are you sure you want to delete this request?'}
                         {type === 'pay' && 'Confirm that payment has been processed for this request.'}
                         {type === 'submit' && 'Submit this request for review?'}
                         {type === 'cancelSubmit' && 'Withdraw this request to Draft so it can be edited?'}
-                        {type === 'approve' && !needsAmount && `Approve the full requested amount of Rp ${Number(request.amount || 0).toLocaleString('id-ID')}?`}
                     </Text>
                 )}
 
+                {!!actionError && (
+                    <Text accessibilityRole="alert" style={{ color: isDark ? '#FF9A92' : '#B42318', marginBottom: 12 }}>
+                        {actionError}
+                    </Text>
+                )}
                 <View style={s.modalActions}>
                     <TouchableOpacity
                         style={[s.actionBtn, { backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA' }]}

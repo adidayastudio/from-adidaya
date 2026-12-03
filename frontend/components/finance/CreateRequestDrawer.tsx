@@ -139,7 +139,8 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
     const [departments, setDepartments] = useState<OrganizationDepartmentItem[]>([]);
     const [setupCategories, setSetupCategories] = useState<FinanceCategory[]>(getFinanceCategoriesSnapshot);
     useEffect(() => subscribeFinanceCategories(setSetupCategories), []);
-    const [projectCode, setProjectCode] = useState('');
+    const [projectId, setProjectId] = useState('');
+    const [targetsReady, setTargetsReady] = useState(false);
     const [departmentId, setDepartmentId] = useState('');
     const [title, setTitle] = useState('');
     const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -200,7 +201,7 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
     }, [visible, slideAnim, fadeAnim]);
 
     const handleDismiss = () => {
-        if (submitInFlight.current) return;
+        if (submitInFlight.current || !targetsReady) return;
         if (Platform.OS === 'web' && !isEmbedded) {
             Animated.parallel([
                 Animated.timing(fadeAnim, {
@@ -266,7 +267,7 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
 
     const resetCreateForm = () => {
         setSubmitError('');
-        setProjectCode('');
+        setProjectId('');
         setDepartmentId('');
         setCategory('');
         setSubcategory('');
@@ -291,15 +292,14 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
         setShowBeneficiaryDropdown(false);
     };
 
-    const applyEditRequest = (req: any, fetchedProjects: any[], fetchedDepts: OrganizationDepartmentItem[] = []) => {
+    const applyEditRequest = (req: any) => {
         setSubmitError('');
         const tab = req.moduleType === 'reimbursement' ? 'reimburse' : 'purchase';
         setActiveTab(tab);
 
-        const project = fetchedProjects.find(p => p.id === req.project_id);
-        setProjectCode(project ? project.project_code : (req.department_id || req.department?.id) ? '' : (req.project?.project_code || (typeof req.project === 'string' ? req.project : '') || ''));
-        const dept = fetchedDepts.find(d => d.id === req.department_id);
-        setDepartmentId(dept ? dept.id : (req.department_id || req.department?.id || ''));
+        const savedProjectId = req.project_id || req.project_obj?.id || req.project?.id || '';
+        setProjectId(savedProjectId);
+        setDepartmentId(savedProjectId ? '' : (req.department_id || req.department?.id || ''));
         setTitle(req.title || req.description || '');
         setInvoiceNumber(req.invoice_number || '');
 
@@ -389,11 +389,12 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
                             };
                         })
                     );
-                    if (tab === 'purchase') {
-                        setPurchaseImages(resolved);
-                    } else {
-                        setReimburseImages(resolved);
-                    }
+                    const applyPreviews = (current: FinanceImage[]) => current.map(file => {
+                        const index = initialImages.indexOf(file);
+                        return index < 0 ? file : resolved[index];
+                    });
+                    if (tab === 'purchase') setPurchaseImages(applyPreviews);
+                    else setReimburseImages(applyPreviews);
                 } catch (e) {
                     console.log("Error resolving edit request images:", e);
                 }
@@ -403,29 +404,31 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
         loadInvoices();
     };
 
-    // Sync active tab and fetch options
+    // Initialize the form once per open. Late options cannot reset a user's selection.
     useEffect(() => {
-        if (visible) {
-            Promise.all([
-                fetchProjects(),
-                fetchOrganizationDepartments()
-            ]).then(([fetchedProjects, fetchedDepts]) => {
-                setProjects(fetchedProjects);
-                setDepartments(fetchedDepts);
-                if (editRequest) {
-                    applyEditRequest(editRequest, fetchedProjects, fetchedDepts);
-                } else {
-                    resetCreateForm();
-                    setActiveTab(initialType);
-                }
-            }).catch(err => console.error("Error loading finance drawer options:", err));
-
-            fetchBeneficiaryAccounts().then(setSavedAccounts).catch(err => console.log("Error loading beneficiaries", err));
-            getFinanceCategories().then(setSetupCategories).catch(err => console.log("Error loading finance categories", err));
-            setBeneficiarySearchQuery('');
-            setShowBeneficiaryDropdown(false);
-            setSaveAccountToggle(false);
+        if (!visible) return;
+        let active = true;
+        setTargetsReady(false);
+        if (editRequest) {
+            applyEditRequest(editRequest);
+        } else {
+            resetCreateForm();
+            setActiveTab(initialType);
         }
+        Promise.all([fetchProjects(), fetchOrganizationDepartments()]).then(([fetchedProjects, fetchedDepts]) => {
+            if (!active) return;
+            setProjects(fetchedProjects);
+            setDepartments(fetchedDepts);
+            setTargetsReady(true);
+        }).catch(() => {
+            if (active) showFormError('Could not load projects and departments. Please reopen the form and try again.');
+        });
+        fetchBeneficiaryAccounts().then(rows => { if (active) setSavedAccounts(rows); }).catch(console.warn);
+        getFinanceCategories().then(rows => { if (active) setSetupCategories(rows); }).catch(console.warn);
+        setBeneficiarySearchQuery('');
+        setShowBeneficiaryDropdown(false);
+        setSaveAccountToggle(false);
+        return () => { active = false; };
     }, [visible, initialType, editRequest?.id]);
 
     // Reset fields when tab changes
@@ -547,9 +550,9 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
     const handleSubmit = async (asDraft = false) => {
         if (submitInFlight.current) return;
         setSubmitError('');
-        const selectedProject = projects.find(p => p.project_code === projectCode);
+        const selectedProject = projects.find(p => p.id === projectId);
         const selectedDept = departments.find(d => d.id === departmentId);
-        if (!selectedProject && !selectedDept) {
+        if ((projectId && !selectedProject) || (!selectedProject && !selectedDept)) {
             showFormError('Information', 'Select a Project or Department.');
             return;
         }
@@ -755,7 +758,7 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
         
         if (activeSelect === 'target') {
             options = [
-                ...projects.map(p => ({ value: `prj:${p.project_code}`, label: `Project: ${p.project_code} - ${p.project_name}` })),
+                ...projects.map(p => ({ value: `prj:${p.id}`, label: `Project: ${p.project_code} - ${p.project_name}` })),
                 ...departments.map(d => ({ value: `dept:${d.id}`, label: `Dept: ${d.code ? `${d.code} - ` : ''}${d.name}` }))
             ];
             modalTitle = 'Select Project or Department';
@@ -792,18 +795,18 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
                             </TouchableOpacity>
                         </View>
                         <ScrollView style={{ maxHeight: 400 }} showsVerticalScrollIndicator={false}>
-                            {options.map((opt, idx) => (
+                            {options.map(opt => (
                                 <TouchableOpacity 
-                                    key={idx} 
+                                    key={opt.value}
                                     style={[s.modalOption, { borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
                                     onPress={() => {
                                         if (activeSelect === 'target') {
                                             if (opt.value.startsWith('prj:')) {
-                                                setProjectCode(opt.value.replace('prj:', ''));
+                                                setProjectId(opt.value.replace('prj:', ''));
                                                 setDepartmentId('');
                                             } else if (opt.value.startsWith('dept:')) {
                                                 setDepartmentId(opt.value.replace('dept:', ''));
-                                                setProjectCode('');
+                                                setProjectId('');
                                             }
                                         }
                                         if (activeSelect === 'category') {
@@ -886,14 +889,15 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
                             {/* Section 1: General Information */}
                             <Text style={s.sectionTitleHeader}>General Information</Text>
                             <View style={[s.section, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}>
-                                <TouchableOpacity style={s.listRow} onPress={() => setActiveSelect('target')}>
+                                <TouchableOpacity style={s.listRow} disabled={!targetsReady}
+                                    onPress={() => setActiveSelect('target')}>
                                     <Text style={[s.listRowLabel, { color: textColor }]}>Project / Dept</Text>
                                     <View style={s.listRowValue}>
-                                        <Text style={[s.listRowValueText, { color: (projectCode || departmentId) ? textColor : subtextColor }]}>
+                                        <Text style={[s.listRowValueText, { color: (projectId || departmentId) ? textColor : subtextColor }]}>
                                             {(() => {
-                                                if (projectCode) {
-                                                    const p = projects.find(prj => prj.project_code === projectCode);
-                                                    return p ? `${p.project_code} - ${p.project_name}` : projectCode;
+                                                if (projectId) {
+                                                    const p = projects.find(prj => prj.id === projectId);
+                                                    return p ? `${p.project_code} - ${p.project_name}` : projectId;
                                                 }
                                                 if (departmentId) {
                                                     const d = departments.find(dept => dept.id === departmentId);
@@ -1421,7 +1425,7 @@ export const CreateRequestDrawer: React.FC<CreateRequestDrawerProps> = ({
                                 <TouchableOpacity 
                                     style={[s.submitBtn, { backgroundColor: '#159957' }]} 
                                     onPress={() => handleSubmit(isDraft)}
-                                    disabled={isSubmitting}
+                                    disabled={isSubmitting || !targetsReady}
                                 >
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                                         {isSubmitting && <ActivityIndicator color="#FFF" />}
