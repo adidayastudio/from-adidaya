@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { canAccessFinanceTeam } from '@/lib/auth-utils';
 import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { useUserContext, MANAGEMENT_ROLES } from './UserProvider';
+import { useUserContext } from './UserProvider';
 import { useTenantContext } from './TenantContext';
 import { 
     fetchPurchasingRequests, 
@@ -39,7 +39,7 @@ import {
     PurchasingConsolidationItem,
     PaymentBatchPayload,
 } from '../lib/api/financeConsolidation';
-import { getFinanceDocumentRules, saveFinanceDocumentRules, FinanceDocumentRulesSettings, DEFAULT_FINANCE_DOCUMENT_RULES } from '../lib/api/financeSetup';
+import { fetchOrganizationDepartments, getFinanceDocumentRules, saveFinanceDocumentRules, FinanceDocumentRulesSettings, DEFAULT_FINANCE_DOCUMENT_RULES } from '../lib/api/financeSetup';
 
 export type Scope = 'me' | 'team';
 export type PurchasingWorkflowSubtab = 'request' | 'consolidation' | 'payment';
@@ -68,6 +68,7 @@ export interface FinanceContextType {
     loadError: string | null;
     hasFinanceData: boolean;
     refreshData: () => Promise<void>;
+    loadRequestMonth: (start: string, end: string) => Promise<void>;
     addPurchasingRequest: (payload: PurchasingRequest) => Promise<any>;
     addReimburseRequest: (payload: ReimburseRequest) => Promise<any>;
     topUpPettyCash: (poolId: string, amount: number, description: string) => Promise<void>;
@@ -93,6 +94,17 @@ export interface FinanceContextType {
 }
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
+
+const withTimeout = async <T,>(operation: PromiseLike<T>, timeout = 20000): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([operation, new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Finance data took too long to load. Check your connection and retry.')), timeout);
+        })]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+};
 
 export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const { user, profile } = useUserContext();
@@ -127,16 +139,6 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const [hasFinanceData, setHasFinanceData] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
 
-    useEffect(() => {
-        let isMounted = true;
-        getFinanceDocumentRules(activeTenant?.id).then((rules) => {
-            if (isMounted && rules) {
-                setDocumentRules(rules);
-            }
-        }).catch(() => {});
-        return () => { isMounted = false; };
-    }, [activeTenant?.id]);
-
     const [hasCloudConsolidation, setHasCloudConsolidation] = useState(false);
     const isPurchasingConsolidationEnabled = useMemo(() => {
         return hasCloudConsolidation && Boolean(documentRules.purchasing?.levels?.consolidation?.enabled);
@@ -161,39 +163,84 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return raw.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'ADY';
     }, [activeTenant?.company_code]);
 
+    const userId = user?.id;
+    const tenantId = activeTenant?.id;
     const fetchGeneration = useRef(0);
+    const scopeGeneration = useRef(0);
     useEffect(() => {
-        fetchGeneration.current++; historyReadyRef.current = false; setHistoryReady(false); setHasFinanceData(false); setLoadError(null); setMePurchasing([]); setMeReimbursement([]); setTeamPurchasing([]); setTeamReimbursement([]); setConsolidations([]); setFundingSources([]); setPettyCashPools([]); setHasCloudConsolidation(false);
-        return () => { fetchGeneration.current++; };
-    }, [user?.id]);
+        fetchGeneration.current++;
+        scopeGeneration.current++;
+        historyReadyRef.current = false;
+        setHistoryReady(false);
+        setHasFinanceData(false);
+        setLoadError(null);
+        setMePurchasing([]);
+        setMeReimbursement([]);
+        setTeamPurchasing([]);
+        setTeamReimbursement([]);
+        setConsolidations([]);
+        setFundingSources([]);
+        setPettyCashPools([]);
+        setHasCloudConsolidation(false);
+        setDocumentRules(DEFAULT_FINANCE_DOCUMENT_RULES);
+        return () => { fetchGeneration.current++; scopeGeneration.current++; };
+    }, [userId, tenantId, hasTeamAccess, orgPrefix]);
+
+    const loadRequestMonth = useCallback(async (start: string, end: string) => {
+        if (!userId || historyReadyRef.current) return;
+        const scope = scopeGeneration.current;
+        const options = {
+            beforeDate: end,
+            documentRules: getFinanceDocumentRules(tenantId),
+            departments: fetchOrganizationDepartments(),
+        };
+        const [purchases, reimbursements] = await withTimeout(Promise.all([
+            fetchPurchasingRequests(userId, hasTeamAccess, orgPrefix, undefined, start, options),
+            fetchReimburseRequests(userId, hasTeamAccess, orgPrefix, undefined, start, options),
+            // Observe metadata failures even for a month with no rows.
+            options.documentRules,
+            options.departments,
+        ]), 12000);
+        if (scope !== scopeGeneration.current || historyReadyRef.current) return;
+
+        const mergeMonth = (current: any[], rows: any[]) => [
+            ...current.filter(row => !row.date || row.date < start || row.date >= end),
+            ...rows,
+        ];
+        setMePurchasing(current => mergeMonth(current, hasTeamAccess ? purchases.filter(row => row.created_by === userId) : purchases));
+        setMeReimbursement(current => mergeMonth(current, hasTeamAccess ? reimbursements.filter(row => row.user_id === userId) : reimbursements));
+        if (hasTeamAccess) {
+            setTeamPurchasing(current => mergeMonth(current, purchases));
+            setTeamReimbursement(current => mergeMonth(current, reimbursements));
+        }
+    }, [userId, hasTeamAccess, orgPrefix, tenantId]);
+
     const refreshData = useCallback(async (background = false) => {
         const run = ++fetchGeneration.current;
-        if (!user) { setIsLoading(false); return; }
+        if (!userId) { setIsLoading(false); return; }
         setIsLoading(true);
         setLoadError(null);
-        const team = canAccessFinanceTeam(profile?.role);
+        const team = hasTeamAccess;
         setIsFinanceApprover(team);
         const isCurrent = () => run === fetchGeneration.current;
-        const withTimeout = async <T,>(operation: PromiseLike<T>, timeout = 20000): Promise<T> => {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            try {
-                return await Promise.race([operation, new Promise<never>((_, reject) => {
-                    timer = setTimeout(() => reject(new Error('Finance data took too long to load. Check your connection and retry.')), timeout);
-                })]);
-            } finally {
-                if (timer) clearTimeout(timer);
-            }
+        const documentRules = withTimeout(getFinanceDocumentRules(tenantId));
+        const departments = fetchOrganizationDepartments();
+        const fetchRequests = (fromDate?: string, beforeDate?: string) => {
+            const options = { beforeDate, documentRules, departments };
+            return withTimeout(Promise.all([
+                fetchPurchasingRequests(userId, team, orgPrefix, undefined, fromDate, options),
+                fetchReimburseRequests(userId, team, orgPrefix, undefined, fromDate, options),
+            ]), fromDate ? 6000 : 20000);
         };
-        const fetchRequests = (fromDate?: string) => withTimeout(Promise.all([
-            fetchPurchasingRequests(user.id, team, orgPrefix, undefined, fromDate),
-            fetchReimburseRequests(user.id, team, orgPrefix, undefined, fromDate),
-        ]), fromDate ? 6000 : 20000);
-        const publishRequests = ([purchases, reimbursements]: Awaited<ReturnType<typeof fetchRequests>>) => {
+        const publishRequests = ([purchases, reimbursements]: Awaited<ReturnType<typeof fetchRequests>>, monthStart?: string) => {
             if (!isCurrent()) return;
-            setTeamPurchasing(team ? purchases : []);
-            setTeamReimbursement(team ? reimbursements : []);
-            setMePurchasing(team ? purchases.filter(item => item.created_by === user.id) : purchases);
-            setMeReimbursement(team ? reimbursements.filter(item => item.user_id === user.id) : reimbursements);
+            const publish = (current: any[], rows: any[]) => monthStart
+                ? [...rows, ...current.filter(row => !row.date || row.date < monthStart)]
+                : rows;
+            setTeamPurchasing(current => publish(current, team ? purchases : []));
+            setTeamReimbursement(current => publish(current, team ? reimbursements : []));
+            setMePurchasing(current => publish(current, team ? purchases.filter(item => item.created_by === userId) : purchases));
+            setMeReimbursement(current => publish(current, team ? reimbursements.filter(item => item.user_id === userId) : reimbursements));
             setHasFinanceData(true);
         };
         const reportError = (error: unknown, fallback: string) => {
@@ -209,20 +256,40 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const auxiliary = Promise.allSettled([
             withTimeout(fetchFundingSources()).then(rows => { if (isCurrent()) setFundingSources(rows); }),
             withTimeout(fetchPettyCashPools()).then(rows => { if (isCurrent()) setPettyCashPools(rows); }),
-            withTimeout(getFinanceDocumentRules(activeTenant?.id)).then(rules => { if (isCurrent()) setDocumentRules(rules); }),
+            documentRules.then(rules => { if (isCurrent()) setDocumentRules(rules); }),
         ]);
         try {
+            let requests: Awaited<ReturnType<typeof fetchRequests>>;
             if (!background && !historyReadyRef.current) {
                 const now = new Date();
-                const fromDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-                try {
-                    publishRequests(await fetchRequests(fromDate));
-                } catch (error) {
-                    if (isCurrent()) console.warn('Unable to load recent Finance requests:', error);
+                const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+                const [recent, older] = await Promise.allSettled([
+                    fetchRequests(monthStart).then(rows => {
+                        publishRequests(rows, monthStart);
+                        return rows;
+                    }),
+                    fetchRequests(undefined, monthStart),
+                ]);
+                if (!isCurrent()) return;
+                if (recent.status === 'fulfilled') {
+                    if (older.status === 'rejected') throw older.reason;
+                    const merge = (current: any[], previous: any[]) => {
+                        // Keep the recent copy if a request date changed between the two reads.
+                        const byId = new Map([...previous, ...current].map(item => [item.id, item]));
+                        return [...byId.values()].sort((a, b) => {
+                            if (a.created_at == null && b.created_at != null) return -1;
+                            if (b.created_at == null && a.created_at != null) return 1;
+                            return String(b.created_at).localeCompare(String(a.created_at))
+                                || String(b.id).localeCompare(String(a.id));
+                        });
+                    };
+                    requests = [merge(recent.value[0], older.value[0]), merge(recent.value[1], older.value[1])];
+                } else {
+                    requests = await fetchRequests();
                 }
+            } else {
+                requests = await fetchRequests();
             }
-            if (!isCurrent()) return;
-            const requests = await fetchRequests();
             publishRequests(requests);
             if (!isCurrent()) return;
             historyReadyRef.current = true;
@@ -232,7 +299,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 const cloud = await withTimeout(supabase.from('purchasing_consolidations').select('id').limit(0));
                 if (isCurrent()) setHasCloudConsolidation(!cloud.error);
                 if (!cloud.error && isCurrent()) {
-                    const rows = await withTimeout(fetchPurchasingConsolidations(user.id, true, requests[0]));
+                    const rows = await withTimeout(fetchPurchasingConsolidations(userId, true, requests[0]));
                     if (isCurrent()) setConsolidations(rows);
                 }
             }
@@ -245,7 +312,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
             if (isCurrent()) setIsLoading(false);
         }
-    }, [user, profile, orgPrefix, activeTenant?.id]);
+    }, [userId, hasTeamAccess, orgPrefix, tenantId]);
 
     useEffect(() => {
         refreshData();
@@ -543,6 +610,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             hasFinanceData,
             loadError,
             refreshData,
+            loadRequestMonth,
             addPurchasingRequest,
             addReimburseRequest,
             topUpPettyCash,
@@ -594,6 +662,7 @@ const DEFAULT_FINANCE_CONTEXT: FinanceContextType = {
     hasFinanceData: false,
     loadError: null,
     refreshData: async () => {},
+    loadRequestMonth: async () => {},
     addPurchasingRequest: async () => null,
     addReimburseRequest: async () => null,
     topUpPettyCash: async () => {},

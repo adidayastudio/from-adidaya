@@ -28,18 +28,23 @@ test('fallback purchasing query retrieves all attachment rows even when the pare
     let requestReads = 0;
     const invoiceRows = ['a.pdf', 'b.png', 'c.pdf'].map((path, index) => ({ request_id: 'request', invoice_url: path, invoice_name: `File ${index + 1}` }));
     const db = { from(table) {
-        const q = { select() { return this; }, eq() { return this; }, in() { return this; }, order() { return this; }, range() { return this; },
+        let from = 0;
+        let to = Infinity;
+        const q = {
+            select() { return this; }, eq() { return this; }, in() { return this; }, order() { return this; },
+            range(start, end) { from = start; to = end; return this; },
             then(resolve, reject) {
                 let response = { data: [], error: null };
                 if (table === 'purchasing_requests') response = ++requestReads === 1 ? { data: null, error: { message: 'Nested relationship unavailable' } } : { data: [{ id: 'request', description: 'Invoice', invoice_url: 'a.pdf', request_number: 1 }], error: null };
                 if (table === 'purchasing_invoices') response = { data: invoiceRows, error: null };
+                if (response.data) response.data = response.data.slice(from, to + 1);
                 return Promise.resolve(response).then(resolve, reject);
             }
         }; return q;
     } };
     const presentation = load('lib/financeRequestPresentation.ts', { './financeAttachments': attachments });
     const api = load('lib/api/finance.ts', {
-        '@/lib/financeAccess': {}, '@react-native-async-storage/async-storage': { getItem: async () => null },
+        '@/lib/financeAccess': {}, '@react-native-async-storage/async-storage': { default: { getItem: async () => null } },
         './financeSetup': { fetchOrganizationDepartments: async () => [], getFinanceCategories: async () => [], getFinanceDocumentRules: async () => ({ purchasing: { levels: { request: { customCode: 'PR', sequenceLength: 5 } } } }) },
         '../financeRequestPresentation': presentation, '../supabase': { supabase: db }, 'base64-arraybuffer': {}
     });

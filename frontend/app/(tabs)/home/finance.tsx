@@ -371,6 +371,7 @@ export default function FinanceScreen() {
         isConsolidationEnabled,
         hasTeamAccess,
         refreshData,
+        loadRequestMonth,
         isLoading,
         historyReady,
         hasFinanceData,
@@ -614,6 +615,30 @@ export default function FinanceScreen() {
     const [customEndDate, setCustomEndDate] = useState<Date | null>(null);
     const [pickerPhase, setPickerPhase] = useState<'none' | 'start' | 'end'>('none');
     const [tempStartDate, setTempStartDate] = useState<Date | null>(null);
+
+    const usesRequestHistory = ['overview', 'purchasing', 'reimbursement'].includes(activeSegment);
+    const now = new Date();
+    const isCurrentMonth = selectedMonth.getFullYear() === now.getFullYear()
+        && selectedMonth.getMonth() === now.getMonth();
+    const requestedYear = selectedMonth.getFullYear();
+    const requestedMonth = selectedMonth.getMonth();
+    const monthKey = `${requestedYear}-${String(requestedMonth + 1).padStart(2, '0')}-01`;
+    const nextMonth = new Date(requestedYear, requestedMonth + 1, 1);
+    const monthEnd = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-01`;
+    const shouldLoadMonth = isAuthenticated && usesRequestHistory && dateFilterType === 'month' && !isCurrentMonth && !historyReady;
+    const [monthRetry, setMonthRetry] = useState(0);
+    const [monthLoad, setMonthLoad] = useState<{ key: string; error: string | null } | null>(null);
+    useEffect(() => {
+        setMonthLoad(null);
+        if (!shouldLoadMonth) return;
+        let active = true;
+        loadRequestMonth(monthKey, monthEnd).then(() => {
+            if (active) setMonthLoad({ key: monthKey, error: null });
+        }).catch(() => {
+            if (active) setMonthLoad({ key: monthKey, error: 'Could not load this month.' });
+        });
+        return () => { active = false; };
+    }, [shouldLoadMonth, monthKey, monthEnd, loadRequestMonth, monthRetry]);
 
     const [fetchedProjects, setFetchedProjects] = useState<any[]>([]);
     const [fetchedDepartments, setFetchedDepartments] = useState<any[]>([]);
@@ -1631,7 +1656,7 @@ export default function FinanceScreen() {
         );
     };
 
-    const renderFilterCards = (summaryData: any) => {
+    const renderFilterCards = (summaryData: any, loading = false) => {
         if (!summaryData) return null;
         const keys = Object.keys(summaryData);
         return (
@@ -1644,6 +1669,8 @@ export default function FinanceScreen() {
                     return (
                         <FinanceSummaryCard
                             key={key}
+                            loading={loading}
+                            selected={isSelected}
                             icon={card.icon as any}
                             iconColor={card.color}
                             value={(card.count ?? 0).toString()}
@@ -2365,7 +2392,7 @@ export default function FinanceScreen() {
         );
     };
 
-    const renderBody = () => {
+    const renderBody = (loading = false) => {
         const q = searchQuery.toLowerCase().trim();
 
         if (activeSegment === 'setup') {
@@ -2743,20 +2770,21 @@ export default function FinanceScreen() {
 
         return (
             <View>
-                {/* 1. Hero Overview Clean Card */}
-                <FinanceHeroOverviewCard
-                    embedded={false}
-                    monthLabel={dateFilterType === 'month' ? formatMonthYear(selectedMonth) : 'Current View'}
-                    totalPaid={purchasingCashPaid + reimbursementCashPaid}
-                    totalCommitted={totalPaid + outstandingAmount}
-                    lastMonthPaid={77000}
-                    outstandingAmount={outstandingAmount}
-                    outstandingCount={outstandingCount}
-                    reimburseAmount={rStats_v.pending.amount}
-                    reimburseCount={rStats_v.pending.count}
-                    transactions={overviewTransactions}
-                    onSelectSegment={(segment) => setActiveSegment(segment as any)}
-                />
+                {!loading && (
+                    <FinanceHeroOverviewCard
+                        embedded={false}
+                        monthLabel={dateFilterType === 'month' ? formatMonthYear(selectedMonth) : 'Current View'}
+                        totalPaid={purchasingCashPaid + reimbursementCashPaid}
+                        totalCommitted={totalPaid + outstandingAmount}
+                        lastMonthPaid={77000}
+                        outstandingAmount={outstandingAmount}
+                        outstandingCount={outstandingCount}
+                        reimburseAmount={rStats_v.pending.amount}
+                        reimburseCount={rStats_v.pending.count}
+                        transactions={overviewTransactions}
+                        onSelectSegment={(segment) => setActiveSegment(segment as any)}
+                    />
+                )}
 
                 {/* 2. Stat Cards */}
                 <ScrollView
@@ -2770,6 +2798,7 @@ export default function FinanceScreen() {
                     {summaryCards_v.map((card, idx) => (
                         <FinanceSummaryCard
                             key={idx}
+                            loading={loading}
                             icon={card.icon as any}
                             iconColor={card.color}
                             value={card.value}
@@ -2784,46 +2813,47 @@ export default function FinanceScreen() {
                     ))}
                 </ScrollView>
 
-                {/* 3 & 4. Recent Purchasing & Reimbursement */}
-                <View style={s.activitySection}>
-                    <TouchableOpacity style={s.subSectionHeader} onPress={() => setActiveSegment('purchasing')}>
-                        <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Purchasing</Text>
-                        <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
-                    </TouchableOpacity>
-                    <View style={s.activityList}>
-                        {searchFilteredPurchasing.length > 0 ? (
-                            <>
-                                {showFinanceTable && renderFinanceTableRow()}
-                                {sortFinanceTableItems(searchFilteredPurchasing.slice(0, 3)).map(item => (
-                                    <View key={item.id}>{renderActivityItem(item, 'purchasing', false)}</View>
-                                ))}
-                            </>
-                        ) : (
-                            <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
-                                <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent purchasing requests</Text>
-                            </View>
-                        )}
-                    </View>
+                {!loading && (
+                    <View style={s.activitySection}>
+                        <TouchableOpacity style={s.subSectionHeader} onPress={() => setActiveSegment('purchasing')}>
+                            <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Purchasing</Text>
+                            <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
+                        </TouchableOpacity>
+                        <View style={s.activityList}>
+                            {searchFilteredPurchasing.length > 0 ? (
+                                <>
+                                    {showFinanceTable && renderFinanceTableRow()}
+                                    {sortFinanceTableItems(searchFilteredPurchasing.slice(0, 3)).map(item => (
+                                        <View key={item.id}>{renderActivityItem(item, 'purchasing', false)}</View>
+                                    ))}
+                                </>
+                            ) : (
+                                <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
+                                    <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent purchasing requests</Text>
+                                </View>
+                            )}
+                        </View>
 
-                    <TouchableOpacity style={[s.subSectionHeader, { marginTop: 24 }]} onPress={() => setActiveSegment('reimbursement')}>
-                        <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Reimbursement</Text>
-                        <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
-                    </TouchableOpacity>
-                    <View style={s.activityList}>
-                        {searchFilteredReimbursement.length > 0 ? (
-                            <>
-                                {showFinanceTable && renderFinanceTableRow()}
-                                {sortFinanceTableItems(searchFilteredReimbursement.slice(0, 3)).map(item => (
-                                    <View key={item.id}>{renderActivityItem(item, 'reimbursement', false)}</View>
-                                ))}
-                            </>
-                        ) : (
-                            <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
-                                <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent reimbursement claims</Text>
-                            </View>
-                        )}
+                        <TouchableOpacity style={[s.subSectionHeader, { marginTop: 24 }]} onPress={() => setActiveSegment('reimbursement')}>
+                            <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Reimbursement</Text>
+                            <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
+                        </TouchableOpacity>
+                        <View style={s.activityList}>
+                            {searchFilteredReimbursement.length > 0 ? (
+                                <>
+                                    {showFinanceTable && renderFinanceTableRow()}
+                                    {sortFinanceTableItems(searchFilteredReimbursement.slice(0, 3)).map(item => (
+                                        <View key={item.id}>{renderActivityItem(item, 'reimbursement', false)}</View>
+                                    ))}
+                                </>
+                            ) : (
+                                <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
+                                    <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent reimbursement claims</Text>
+                                </View>
+                            )}
+                        </View>
                     </View>
-                </View>
+                )}
             </View>
         );
     };
@@ -2840,16 +2870,31 @@ export default function FinanceScreen() {
                 />
             );
         }
-        const usesRequestHistory = ['overview', 'purchasing', 'reimbursement'].includes(activeSegment);
-        const now = new Date();
-        const needsOlderHistory = dateFilterType !== 'month'
-            || selectedMonth.getFullYear() !== now.getFullYear()
-            || selectedMonth.getMonth() !== now.getMonth();
         if (usesRequestHistory) {
-            const waitingForData = !hasFinanceData || (!historyReady && needsOlderHistory);
-            return waitingForData
-                ? (activeSegment !== 'overview' && renderControlRow())
-                : renderBody();
+            const selectedMonthLoad = monthLoad?.key === monthKey ? monthLoad : null;
+            const waitingForData = shouldLoadMonth
+                ? !selectedMonthLoad || !!selectedMonthLoad.error
+                : !hasFinanceData || (!historyReady && dateFilterType !== 'month');
+            if (!waitingForData) return renderBody();
+
+            const error = shouldLoadMonth ? selectedMonthLoad?.error : loadError;
+            return (
+                <>
+                    {activeSegment === 'overview'
+                        ? renderBody(true)
+                        : renderFilterCards(activeSegment === 'purchasing' ? purchasingStats : reimbursementStats, true)}
+                    {renderControlRow()}
+                    {error && (
+                        <View style={{ alignItems: 'center', paddingVertical: 24, gap: 12 }}>
+                            <Text style={{ color: textColor }}>{error}</Text>
+                            <PillButton
+                                label="Try Again"
+                                onPress={() => shouldLoadMonth ? setMonthRetry(retry => retry + 1) : void refreshData()}
+                            />
+                        </View>
+                    )}
+                </>
+            );
         }
         const iconName = filteredFinanceSegments.find(seg => seg.id === activeSegment)?.icon || 'creditcard.fill';
         const scopeLabel = activeScope === 'me' ? 'Personal' : 'Team';
@@ -2875,17 +2920,24 @@ export default function FinanceScreen() {
         return renderBody();
     };
 
-    const financeLoading = isLoading || (!hasFinanceData && !loadError);
+    const showMonthStatus = usesRequestHistory && dateFilterType === 'month';
+    const activeMonthLoad = monthLoad?.key === monthKey ? monthLoad : null;
+    const activeLoadError = showMonthStatus
+        ? (shouldLoadMonth ? activeMonthLoad?.error : hasFinanceData ? null : loadError)
+        : loadError;
+    const financeLoading = showMonthStatus
+        ? !historyReady && !(shouldLoadMonth ? activeMonthLoad : hasFinanceData || loadError)
+        : isLoading || (!hasFinanceData && !loadError);
     const [showFinanceLoaded, setShowFinanceLoaded] = useState(false);
     useEffect(() => {
-        if (financeLoading || loadError || !historyReady) {
+        if (financeLoading || activeLoadError || !historyReady) {
             setShowFinanceLoaded(false);
             return;
         }
         setShowFinanceLoaded(true);
         const timeout = setTimeout(() => setShowFinanceLoaded(false), 1600);
         return () => clearTimeout(timeout);
-    }, [financeLoading, loadError, historyReady]);
+    }, [financeLoading, activeLoadError, historyReady]);
 
     // Gate the entire Finance surface, including detail panes and every modal.
     // The gate takes effect in the logout render, before cleanup effects run.
@@ -2903,18 +2955,18 @@ export default function FinanceScreen() {
     const pStats_v = purchasingStats;
     const rStats_v = reimbursementStats;
 
-    const financeLoadStatus = (
+    const financeLoadStatus = (financeLoading || activeLoadError || showFinanceLoaded) && (
         <View style={isDesktopWeb ? undefined : s.headerLoadingIndicator}>
             {financeLoading ? (
                 <ActivityIndicator size="small" color="#159957" accessibilityLabel="Loading Finance" />
-            ) : loadError ? (
+            ) : activeLoadError ? (
                 <TouchableOpacity
                     accessibilityRole="button"
                     accessibilityLabel="Reload Finance"
-                    accessibilityHint={loadError}
+                    accessibilityHint={activeLoadError}
                     style={isDesktopWeb ? [s.headerActionCircle, tableToolbarSurface(isDark)] : undefined}
                     hitSlop={8}
-                    onPress={() => void refreshData()}
+                    onPress={() => shouldLoadMonth ? setMonthRetry(retry => retry + 1) : void refreshData()}
                 >
                     <Ionicons name="reload" size={16} color={textColor} />
                 </TouchableOpacity>
@@ -3025,15 +3077,13 @@ export default function FinanceScreen() {
                     showBack
                     actions={isAuthenticated ? actions : undefined}
                     primaryActionBgColor="#159957"
+                    actionLeadingComponent={isAuthenticated ? financeLoadStatus : undefined}
                     centerComponent={
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
-                            {financeLoadStatus}
-                            <SegmentedControl
+                        <SegmentedControl
                             segments={filteredFinanceSegments}
                             activeSegment={activeSegment}
                             onSegmentChange={(id) => setActiveSegment(id as any)}
-                            />
-                        </View>
+                        />
                     }
                 />
             )}

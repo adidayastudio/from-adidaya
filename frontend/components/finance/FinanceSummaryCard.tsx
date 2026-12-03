@@ -15,6 +15,8 @@ interface FinanceSummaryCardProps {
     style?: ViewStyle;
     onPress?: () => void;
     disabled?: boolean;
+    loading?: boolean;
+    selected?: boolean;
 }
 
 export function FinanceSummaryCard({
@@ -28,9 +30,15 @@ export function FinanceSummaryCard({
     style,
     onPress,
     disabled = false,
+    loading = false,
+    selected = false,
 }: FinanceSummaryCardProps) {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
+    const neutralPlaceholderColor = isDark ? '#3A3A3C' : '#E5E5EA';
+    const valuePlaceholderColor = selected ? iconColor + (isDark ? '48' : '28') : neutralPlaceholderColor;
+    const amountPlaceholderColor = selected ? iconColor + (isDark ? '30' : '1C') : neutralPlaceholderColor;
+    const isDisabled = disabled || loading;
 
     const scale = useSharedValue(1);
 
@@ -74,12 +82,13 @@ export function FinanceSummaryCard({
         ]}>
             <Pressable
                 onPress={onPress}
-                disabled={disabled}
-                onPressIn={disabled ? undefined : handlePressIn}
-                onPressOut={disabled ? undefined : handlePressOut}
+                disabled={isDisabled}
+                accessibilityState={{ busy: loading }}
+                onPressIn={isDisabled ? undefined : handlePressIn}
+                onPressOut={isDisabled ? undefined : handlePressOut}
                 style={({ pressed }) => [
                     styles.pressable,
-                    { opacity: pressed && !disabled ? 0.9 : 1 }
+                    { opacity: pressed && !isDisabled ? 0.9 : 1 }
                 ]}
             >
                 <View style={styles.header}>
@@ -91,36 +100,44 @@ export function FinanceSummaryCard({
                             fallback={<View style={{ width: 18, height: 18, backgroundColor: iconColor, borderRadius: 9 }} />}
                         />
                     </View>
-                    <Text
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        style={[
-                            styles.value,
-                            {
-                                color: isDark ? '#FFFFFF' : '#1C1C1E',
-                                fontSize: getValueFontSize(value)
-                            },
-                            valueStyle === 'positive' && { color: '#34C759' },
-                            valueStyle === 'negative' && { color: '#FF3B30' },
-                        ]}
-                    >
-                        {value}
-                    </Text>
+                    {loading ? (
+                        <View style={[styles.valuePlaceholder, { backgroundColor: valuePlaceholderColor }]} />
+                    ) : (
+                        <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            style={[
+                                styles.value,
+                                {
+                                    color: isDark ? '#FFFFFF' : '#1C1C1E',
+                                    fontSize: getValueFontSize(value)
+                                },
+                                valueStyle === 'positive' && { color: '#34C759' },
+                                valueStyle === 'negative' && { color: '#FF3B30' },
+                            ]}
+                        >
+                            {value}
+                        </Text>
+                    )}
                 </View>
 
                 <View style={styles.content}>
                     <Text style={[styles.label, { color: isDark ? '#A1A1A6' : '#8E8E93' }]}>{label}</Text>
-                    <Text
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        style={[
-                            styles.subValue,
-                            { color: isDark ? '#FFFFFF' : '#1C1C1E' },
-                            subValueStyle === 'positive' && { color: '#34C759' },
-                            subValueStyle === 'negative' && { color: '#FF3B30' }
-                        ]}>
-                        {subValue}
-                    </Text>
+                    {loading ? (
+                        <View style={[styles.amountPlaceholder, { backgroundColor: amountPlaceholderColor }]} />
+                    ) : (
+                        <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            style={[
+                                styles.subValue,
+                                { color: isDark ? '#FFFFFF' : '#1C1C1E' },
+                                subValueStyle === 'positive' && { color: '#34C759' },
+                                subValueStyle === 'negative' && { color: '#FF3B30' }
+                            ]}>
+                            {subValue}
+                        </Text>
+                    )}
                 </View>
             </Pressable>
         </Animated.View>
@@ -153,6 +170,8 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
     },
+    valuePlaceholder: { width: 40, height: 18, borderRadius: 6, marginTop: 3 },
+    amountPlaceholder: { width: '65%', height: 16, borderRadius: 5 },
     value: {
         fontWeight: '700',
         letterSpacing: -0.5,

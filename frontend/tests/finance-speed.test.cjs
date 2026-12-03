@@ -78,3 +78,65 @@ test('uploads use the existing finance_attachments bucket first', async () => {
     await context.exports.uploadFinanceFile(blob, 'heic', 'image/heic', 'purchase');
     assert.deepEqual(buckets, ['finance_attachments']);
 });
+
+test('Finance publishes the current month and opens November while older history is still pending', async () => {
+    const declarations = source.statements.flatMap(statement => {
+        if (!ts.isVariableStatement(statement)) return [];
+        const provider = statement.declarationList.declarations.find(item => item.name.getText(source) === 'FinanceProvider');
+        return provider?.initializer?.body?.statements ?? [];
+    }).flatMap(statement => ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : []);
+    const initializer = name => declarations.find(item => item.name.getText(source) === name).initializer.getText(source);
+
+    const calls = [];
+    const snapshots = [];
+    let rulesReads = 0;
+    let departmentReads = 0;
+    let releaseOlder;
+    let recentPublished;
+    const olderRows = new Promise(resolve => { releaseOlder = resolve; });
+    const preview = new Promise(resolve => { recentPublished = resolve; });
+    let visibleRows = [];
+    const recent = { id: 'recent', date: '2026-12-03', created_at: '2026-12-03T00:00:00Z' };
+    const old = { id: 'old', date: '2026-11-01', created_at: '2026-11-01T00:00:00Z' };
+    const runtime = {
+        exports: {}, console, setTimeout, clearTimeout,
+        Date: class extends Date { constructor() { super(2026, 11, 3); } },
+        useCallback: fn => fn, withTimeout: operation => operation,
+        fetchGeneration: { current: 0 }, scopeGeneration: { current: 0 }, historyReadyRef: { current: false },
+        userId: 'me', tenantId: 'tenant', hasTeamAccess: false, orgPrefix: 'ADY',
+        getFinanceDocumentRules: async tenant => { assert.equal(tenant, 'tenant'); rulesReads++; return {}; },
+        fetchOrganizationDepartments: async () => { departmentReads++; return []; },
+        fetchPurchasingRequests: async (_user, _team, _prefix, _project, from, options) => {
+            calls.push([from, options.beforeDate]);
+            return from === '2026-12-01' ? [recent] : from ? [old] : olderRows;
+        },
+        fetchReimburseRequests: async () => [],
+        fetchFundingSources: async () => [], fetchPettyCashPools: async () => [],
+        setIsLoading() {}, setIsFinanceApprover() {}, setLoadError(error) { assert.equal(error, null); },
+        setTeamPurchasing() {}, setTeamReimbursement() {}, setMeReimbursement() {},
+        setHasFinanceData() {}, setHistoryReady() {}, setFundingSources() {}, setPettyCashPools() {}, setDocumentRules() {},
+        setMePurchasing(update) { visibleRows = update(visibleRows); snapshots.push(Array.from(visibleRows, row => row.id)); recentPublished(); },
+    };
+    vm.runInNewContext(ts.transpileModule(`exports.refresh = ${initializer('refreshData')}; exports.loadMonth = ${initializer('loadRequestMonth')};`, {
+        compilerOptions: { target: ts.ScriptTarget.ES2020 },
+    }).outputText, runtime);
+    const refresh = runtime.exports.refresh();
+    try {
+        await completes(preview);
+        assert.deepEqual(calls, [['2026-12-01', undefined], [undefined, '2026-12-01']]);
+        assert.deepEqual(snapshots, [['recent']]);
+        assert.equal(runtime.historyReadyRef.current, false);
+        assert.equal(rulesReads, 1);
+        assert.equal(departmentReads, 1);
+        await completes(runtime.exports.loadMonth('2026-11-01', '2026-12-01'));
+        assert.deepEqual(calls[2], ['2026-11-01', '2026-12-01']);
+        assert.deepEqual(snapshots[1], ['recent', 'old']);
+        assert.equal(runtime.historyReadyRef.current, false);
+    } finally {
+        releaseOlder([old]);
+        await refresh;
+    }
+
+    assert.deepEqual(snapshots, [['recent'], ['recent', 'old'], ['recent', 'old']]);
+    assert.equal(runtime.historyReadyRef.current, true);
+});

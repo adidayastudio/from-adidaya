@@ -16,6 +16,7 @@ interface WebFinderHeaderProps {
     filterActive?: boolean;
     onAdd?: () => void;
     centerComponent?: React.ReactNode;
+    actionLeadingComponent?: React.ReactNode;
     showBack?: boolean;
     onBack?: () => void;
     primaryActionBgColor?: string;
@@ -30,6 +31,7 @@ export function WebFinderHeader({
     filterActive = false,
     onAdd,
     centerComponent,
+    actionLeadingComponent,
     showBack = false,
     onBack,
     primaryActionBgColor,
@@ -106,14 +108,19 @@ export function WebFinderHeader({
                         </View>
                     </View>
 
-                    {effectiveActions.length > 0 && (
-                        <HeaderToolbar
-                            actions={effectiveActions}
-                            isDark={isDark}
-                            textColor={isDark ? '#FFFFFF' : '#0F172A'}
-                            maxDirectActions={effectiveActions.length}
-                            primaryActionBgColor={primaryActionBgColor}
-                        />
+                    {(actionLeadingComponent || effectiveActions.length > 0) && (
+                        <View style={styles.actionGroup}>
+                            {actionLeadingComponent}
+                            {effectiveActions.length > 0 && (
+                                <HeaderToolbar
+                                    actions={effectiveActions}
+                                    isDark={isDark}
+                                    textColor={isDark ? '#FFFFFF' : '#0F172A'}
+                                    maxDirectActions={effectiveActions.length}
+                                    primaryActionBgColor={primaryActionBgColor}
+                                />
+                            )}
+                        </View>
                     )}
                 </View>
 
@@ -158,6 +165,7 @@ export function WebFinderHeader({
 
             {/* Right: Actions in unified HeaderToolbar pill */}
             <View style={styles.rightGroup}>
+                {actionLeadingComponent}
                 {effectiveActions.length > 0 && (
                     <HeaderToolbar
                         actions={effectiveActions}
@@ -207,6 +215,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         flex: 2,
     },
+    actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     rightGroup: {
         flexDirection: 'row',
         alignItems: 'center',

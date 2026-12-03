@@ -269,6 +269,20 @@ async function fetchFinancePages<T>(fetchPage: (from: number, to: number) => Pro
     }
 }
 
+interface FinanceRequestLoadOptions {
+    beforeDate?: string;
+    documentRules?: ReturnType<typeof getFinanceDocumentRules>;
+    departments?: ReturnType<typeof fetchOrganizationDepartments>;
+}
+
+async function fetchFinanceProfiles(userIds: string[]) {
+    if (!userIds.length) return new Map<string, any>();
+    const { data } = await supabase.from('profiles')
+        .select('id, full_name, avatar_url, nickname')
+        .in('id', userIds);
+    return new Map<string, any>((data ?? []).map(profile => [profile.id, profile]));
+}
+
 async function fetchFinanceRequestHistory(
     table: 'purchasing_requests' | 'reimbursement_requests',
     columns: string[],
@@ -277,6 +291,7 @@ async function fetchFinanceRequestHistory(
     isTeam: boolean,
     projectId?: string,
     fromDate?: string,
+    beforeDate?: string,
 ) {
     for (const [index, selection] of columns.entries()) {
         try {
@@ -285,6 +300,9 @@ async function fetchFinanceRequestHistory(
                     .order('created_at', { ascending: false })
                     .order('id', { ascending: false });
                 if (fromDate) query = query.gte('date', fromDate);
+                if (beforeDate) {
+                    query = fromDate ? query.lt('date', beforeDate) : query.or(`date.lt.${beforeDate},date.is.null`);
+                }
                 if (projectId) query = query.eq('project_id', projectId);
                 if (!isTeam) query = query.eq(ownerColumn, userId);
                 return query.range(from, to);
@@ -297,61 +315,58 @@ async function fetchFinanceRequestHistory(
     return [];
 }
 
-export async function fetchPurchasingRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string) {
+export async function fetchPurchasingRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string, options?: FinanceRequestLoadOptions) {
     let data = await fetchFinanceRequestHistory(
         'purchasing_requests',
         [PURCHASING_COLUMNS, '*, project:projects(id, project_name, project_code, project_number), items:purchasing_items(*)', '*'],
-        'created_by', userId, isTeam, projectId, fromDate,
+        'created_by', userId, isTeam, projectId, fromDate, options?.beforeDate,
     );
 
     if (!data || data.length === 0) return [];
-    // Fallback request queries omit nested invoices. Retrieve those rows separately
-    // so older requests with only the first path on the parent retain every file.
-    const missingInvoiceIds = data.filter((request: any) => !Array.isArray(request.invoices)).map((request: any) => request.id);
-    if (missingInvoiceIds.length) {
-        const invoicesByRequest = new Map<string, any[]>();
-        for (let offset = 0; offset < missingInvoiceIds.length; offset += 100) {
-            const ids = missingInvoiceIds.slice(offset, offset + 100);
-            try {
-                const invoiceRows = await fetchFinancePages<any>((from, to) => supabase.from('purchasing_invoices')
-                    .select('*').in('request_id', ids).order('created_at', { ascending: true })
-                    .order('id', { ascending: true }).range(from, to));
-                for (const invoice of invoiceRows) {
-                    const files = invoicesByRequest.get(invoice.request_id) || [];
-                    files.push(invoice);
-                    invoicesByRequest.set(invoice.request_id, files);
-                }
-            } catch (error) {
-                console.warn('Unable to load purchasing attachments:', error);
-            }
-        }
-        data = data.map(request => Array.isArray(request.invoices) ? request
-            : { ...request, invoices: invoicesByRequest.get(request.id) || [] });
-    }
-    // Fetch profiles manually to avoid PostgREST PGRST200 join errors
-    const userIds = Array.from(new Set((data || []).map((r: any) => r.created_by).filter(Boolean)));
-    const profileMap = new Map<string, any>();
-    if (userIds.length > 0) {
-        const { data: profiles } = await supabase
-            .from('profiles')
-            .select('id, full_name, avatar_url, nickname')
-            .in('id', userIds);
-        if (profiles) {
-            profiles.forEach((p: any) => profileMap.set(p.id, p));
-        }
-    }
-    
-    const [departments, documentRules, categories] = await Promise.all([
-        fetchOrganizationDepartments(),
-        getFinanceDocumentRules(),
+    const userIds = Array.from(new Set<string>(data.map(request => request.created_by).filter(Boolean)));
+    const metadata = Promise.all([
+        fetchFinanceProfiles(userIds),
+        options?.departments ?? fetchOrganizationDepartments(),
+        options?.documentRules ?? getFinanceDocumentRules(),
         getFinanceCategories(),
+        AsyncStorage.getItem('forma_finance_consolidations_v1').catch(() => null),
+    ]);
+
+    const hydrateInvoices = async () => {
+        // Fallback request queries omit nested invoices. Retrieve those rows separately
+        // so older requests with only the first path on the parent retain every file.
+        const missingInvoiceIds = data.filter((request: any) => !Array.isArray(request.invoices)).map((request: any) => request.id);
+        if (missingInvoiceIds.length) {
+            const invoicesByRequest = new Map<string, any[]>();
+            for (let offset = 0; offset < missingInvoiceIds.length; offset += 100) {
+                const ids = missingInvoiceIds.slice(offset, offset + 100);
+                try {
+                    const invoiceRows = await fetchFinancePages<any>((from, to) => supabase.from('purchasing_invoices')
+                        .select('*').in('request_id', ids).order('created_at', { ascending: true })
+                        .order('id', { ascending: true }).range(from, to));
+                    for (const invoice of invoiceRows) {
+                        const files = invoicesByRequest.get(invoice.request_id) || [];
+                        files.push(invoice);
+                        invoicesByRequest.set(invoice.request_id, files);
+                    }
+                } catch (error) {
+                    console.warn('Unable to load purchasing attachments:', error);
+                }
+            }
+            data = data.map(request => Array.isArray(request.invoices) ? request
+                : { ...request, invoices: invoicesByRequest.get(request.id) || [] });
+        }
+    };
+
+    const [[profileMap, departments, documentRules, categories, rawConsolidations]] = await Promise.all([
+        metadata,
+        hydrateInvoices(),
     ]);
     const departmentMap = new Map(departments.map(department => [department.id, department]));
 
     // Read active consolidations to reflect requester-facing status (Consolidated / Paying / Paid)
     const requestConsolidationMap = new Map<string, { consolidationId: string; consolidationDocNumber: string; consolidationStatus: string }>();
     try {
-        const rawConsolidations = await AsyncStorage.getItem('forma_finance_consolidations_v1');
         if (rawConsolidations) {
             const parsedConsolidations = JSON.parse(rawConsolidations);
             (parsedConsolidations || []).forEach((c: any) => {
@@ -820,31 +835,20 @@ export async function payFinanceRequest(userId: string, id: string, type: 'purch
 }
 
 
-export async function fetchReimburseRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string) {
+export async function fetchReimburseRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string, options?: FinanceRequestLoadOptions) {
     const data = await fetchFinanceRequestHistory(
         'reimbursement_requests',
         [REIMBURSE_COLUMNS, '*, project:projects(id, project_name, project_code, project_number), items:reimbursement_items(*)', '*'],
-        'user_id', userId, isTeam, projectId, fromDate,
+        'user_id', userId, isTeam, projectId, fromDate, options?.beforeDate,
     );
 
     if (!data || data.length === 0) return [];
 
-    // Fetch profiles manually to avoid PostgREST PGRST200 join errors
-    const userIds = Array.from(new Set((data || []).map((r: any) => r.user_id).filter(Boolean)));
-    const profileMap = new Map<string, any>();
-    if (userIds.length > 0) {
-        const { data: profiles } = await supabase
-            .from('profiles')
-            .select('id, full_name, avatar_url, nickname')
-            .in('id', userIds);
-        if (profiles) {
-            profiles.forEach((p: any) => profileMap.set(p.id, p));
-        }
-    }
-
-    const [departments, documentRules] = await Promise.all([
-        fetchOrganizationDepartments(),
-        getFinanceDocumentRules(),
+    const userIds = Array.from(new Set<string>(data.map(request => request.user_id).filter(Boolean)));
+    const [profileMap, departments, documentRules] = await Promise.all([
+        fetchFinanceProfiles(userIds),
+        options?.departments ?? fetchOrganizationDepartments(),
+        options?.documentRules ?? getFinanceDocumentRules(),
     ]);
     const departmentMap = new Map(departments.map(department => [department.id, department]));
 
