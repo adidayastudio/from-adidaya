@@ -1,17 +1,19 @@
+import { CrewListLoading } from '@/components/crew/CrewListLoading';
+import { CrewMetricsRow, crewTableMetricCard } from '@/components/crew/CrewMetricsRow';
+import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
     StyleSheet,
     Text,
     TouchableOpacity,
     View,
-    ScrollView,
     Platform,
     TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { Assignment, Project, CrewMember, CrewRole, CREW_ROLE_LABELS, matchProjectCode } from './mockData';
+import { Assignment, Project, CrewMember, CrewRole, CREW_ROLE_LABELS, formatCrewProjectCode, matchProjectCode } from './mockData';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
 
@@ -36,6 +38,8 @@ const ROLE_OPTIONS: { value: CrewRole | 'ALL'; label: string }[] = [
 ];
 
 interface CrewAssignmentTabProps {
+    showTable?: boolean;
+    isLoading?: boolean;
     assignments: Assignment[];
     projects: Project[];
     crewMembers?: CrewMember[];
@@ -48,6 +52,8 @@ interface CrewAssignmentTabProps {
 }
 
 export function CrewAssignmentTab({
+    showTable = false,
+    isLoading,
     assignments,
     projects,
     crewMembers = [],
@@ -62,15 +68,6 @@ export function CrewAssignmentTab({
     const isDark = resolvedTheme === 'dark';
     const textColor = Colors[resolvedTheme].text;
     const subtextColor = isDark ? '#A1A1A6' : '#8E8E93';
-
-    const toTitleCase = (str: string) => {
-        if (!str) return '';
-        return str
-            .toLowerCase()
-            .split(' ')
-            .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-            .join(' ');
-    };
 
     const [search, setSearch] = useState('');
     const [showSearch, setShowSearch] = useState(false);
@@ -391,18 +388,36 @@ export function CrewAssignmentTab({
     const isProjectFiltered = selectedProjectFilter !== 'ALL';
     const isStatusFiltered = selectedStatusFilter !== 'ALL';
 
+    const searchExpanded = showSearch || search.length > 0;
+    const searchField = (
+        <View style={[s.searchBarRow, showTable && s.tableSearch, { backgroundColor: cardBg, borderColor: chipBorder }]}>
+            <Ionicons name="search-outline" size={15} color={subtextColor} style={{ marginRight: 8 }} />
+            <TextInput
+                autoFocus={!showTable}
+                style={[s.searchInput, { color: textColor, flex: 1 }]}
+                accessibilityLabel="Search assignments"
+                placeholder={showTable ? 'Search crew...' : 'Search crew by name, role...'}
+                placeholderTextColor={subtextColor}
+                value={search}
+                onChangeText={setSearch}
+                autoCapitalize="none"
+                returnKeyType="search"
+            />
+            {search.length > 0 && (
+                <TouchableOpacity onPress={() => setSearch('')} style={{ padding: 4 }}>
+                    <Ionicons name="close-circle" size={16} color={subtextColor} />
+                </TouchableOpacity>
+            )}
+        </View>
+    );
+
     return (
         <View style={s.container}>
             {/* Top Summary Metrics Row - Tappable for filtering */}
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -20, marginBottom: 12 }}
-                contentContainerStyle={s.metricsScroll}
-            >
+            <CrewMetricsRow showTable={showTable}>
                 {/* Card 1: Total */}
                 <TouchableOpacity
-                    style={[s.metricCard, {
+                    style={[s.metricCard, showTable && crewTableMetricCard, {
                         backgroundColor: getCardBgColor('ALL', '#007AFF'),
                         borderColor: 'transparent',
                         borderWidth: 0,
@@ -421,7 +436,7 @@ export function CrewAssignmentTab({
 
                 {/* Card 2: Active */}
                 <TouchableOpacity
-                    style={[s.metricCard, {
+                    style={[s.metricCard, showTable && crewTableMetricCard, {
                         backgroundColor: getCardBgColor('ACTIVE', '#34C759'),
                         borderColor: 'transparent',
                         borderWidth: 0,
@@ -440,7 +455,7 @@ export function CrewAssignmentTab({
 
                 {/* Card 3: Completed */}
                 <TouchableOpacity
-                    style={[s.metricCard, {
+                    style={[s.metricCard, showTable && crewTableMetricCard, {
                         backgroundColor: getCardBgColor('COMPLETED', '#8E8E93'),
                         borderColor: 'transparent',
                         borderWidth: 0,
@@ -459,7 +474,7 @@ export function CrewAssignmentTab({
 
                 {/* Card 4: Unassigned */}
                 <TouchableOpacity
-                    style={[s.metricCard, {
+                    style={[s.metricCard, showTable && crewTableMetricCard, {
                         backgroundColor: getCardBgColor('UNASSIGNED', '#FF9500'),
                         borderColor: 'transparent',
                         borderWidth: 0,
@@ -475,13 +490,13 @@ export function CrewAssignmentTab({
                     </View>
                     <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>Unassigned</Text>
                 </TouchableOpacity>
-            </ScrollView>
+            </CrewMetricsRow>
 
             {/* ─── Finance-style control row: Project pill + Role pill + Search icon ─── */}
             <View style={s.controlRow}>
                 {/* Project pill */}
                 <TouchableOpacity
-                    style={[s.controlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
+                    style={[s.controlPill, showTable && s.tableControlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
                     onPress={() => setIsProjectPickerVisible(true)}
                     activeOpacity={0.8}
                 >
@@ -493,7 +508,7 @@ export function CrewAssignmentTab({
 
                 {/* Role pill */}
                 <TouchableOpacity
-                    style={[s.controlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
+                    style={[s.controlPill, showTable && s.tableControlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
                     onPress={() => setIsRolePickerVisible(true)}
                     activeOpacity={0.8}
                 >
@@ -505,7 +520,7 @@ export function CrewAssignmentTab({
 
                 {/* Month pill */}
                 <TouchableOpacity
-                    style={[s.controlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
+                    style={[s.controlPill, showTable && s.tableControlPill, { backgroundColor: cardBg, borderColor: chipBorder }]}
                     onPress={() => setIsMonthPickerVisible(true)}
                     activeOpacity={0.8}
                 >
@@ -515,58 +530,52 @@ export function CrewAssignmentTab({
                     <Ionicons name="chevron-down" size={11} color={subtextColor} style={{ marginLeft: 2 }} />
                 </TouchableOpacity>
 
-                <View style={{ flex: 1 }} />
+                {showTable ? searchField : (
+                    <>
+                        <View style={{ flex: 1 }} />
 
-                {/* Search icon button */}
-                <TouchableOpacity
-                    style={[
-                        s.searchIconBtn,
-                        {
-                            backgroundColor: showSearch ? (isDark ? 'rgba(175,82,222,0.15)' : 'rgba(175,82,222,0.1)') : cardBg,
-                            borderColor: showSearch ? '#007AFF' : chipBorder,
-                        }
-                    ]}
-                    onPress={() => {
-                        setShowSearch(prev => !prev);
-                        if (showSearch) setSearch('');
-                    }}
-                    activeOpacity={0.8}
-                >
-                    <Ionicons
-                        name={showSearch ? 'close' : 'search-outline'}
-                        size={16}
-                        color={showSearch ? '#007AFF' : textColor}
-                    />
-                </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[
+                                s.searchIconBtn,
+                                {
+                                    backgroundColor: searchExpanded ? (isDark ? 'rgba(175,82,222,0.15)' : 'rgba(175,82,222,0.1)') : cardBg,
+                                    borderColor: searchExpanded ? '#007AFF' : chipBorder,
+                                }
+                            ]}
+                            onPress={() => {
+                                setShowSearch(!searchExpanded);
+                                if (searchExpanded) setSearch('');
+                            }}
+                            activeOpacity={0.8}
+                        >
+                            <Ionicons
+                                name={searchExpanded ? 'close' : 'search-outline'}
+                                size={16}
+                                color={searchExpanded ? '#007AFF' : textColor}
+                            />
+                        </TouchableOpacity>
+                    </>
+                )}
             </View>
 
-            {/* Collapsible search bar */}
-            {showSearch && (
-                <View style={[s.searchBarRow, { backgroundColor: cardBg, borderColor: chipBorder }]}>
-                    <Ionicons name="search-outline" size={15} color={subtextColor} style={{ marginRight: 8 }} />
-                    <TextInput
-                        autoFocus
-                        style={[s.searchInput, { color: textColor, flex: 1 }]}
-                        placeholder="Search crew by name, role..."
-                        placeholderTextColor={subtextColor}
-                        value={search}
-                        onChangeText={setSearch}
-                        autoCapitalize="none"
-                        returnKeyType="search"
-                    />
-                    {search.length > 0 && (
-                        <TouchableOpacity onPress={() => setSearch('')} style={{ padding: 4 }}>
-                            <Ionicons name="close-circle" size={16} color={subtextColor} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-            )}
+            {!showTable && searchExpanded && searchField}
 
             {/* Assignments List */}
-            {selectedStatusFilter === 'UNASSIGNED' ? (
+            {isLoading ? <CrewListLoading /> : selectedStatusFilter === 'UNASSIGNED' ? (
                 unassignedCrewList.length > 0 ? (
                     <View style={s.listContainer}>
-                        {unassignedCrewList.map(member => {
+                        {showTable ? (
+                            <DesktopRecordTable
+                                isDark={isDark}
+                                records={unassignedCrewList}
+                                onSelect={member => onAddAssignment(member.id)}
+                                columns={[
+                                    { label: 'Name', minWidth: 150, value: member => member.name },
+                                    { label: 'Role', minWidth: 115, value: member => CREW_ROLE_LABELS[member.role as CrewRole] || member.role },
+                                    { label: 'Status', minWidth: 105, value: () => 'Unassigned' },
+                                ]}
+                            />
+                        ) : unassignedCrewList.map(member => {
                             // Initials for avatar
                             const nameParts = member.name.split(' ');
                             const initials = nameParts.length >= 2
@@ -589,7 +598,7 @@ export function CrewAssignmentTab({
                                         {/* Details */}
                                         <View style={s.details}>
                                             <Text style={[s.name, { color: textColor }]} numberOfLines={1}>
-                                                {toTitleCase(member.name)}
+                                                {member.name}
                                             </Text>
                                             <View style={s.metadataRow}>
                                                 <Text style={[s.roleText, { color: subtextColor }]}>
@@ -618,7 +627,22 @@ export function CrewAssignmentTab({
             ) : (
                 filteredAssignments.length > 0 ? (
                     <View style={s.listContainer}>
-                        {filteredAssignments.map(assign => {
+                        {showTable ? (
+                            <DesktopRecordTable
+                                isDark={isDark}
+                                records={filteredAssignments}
+                                onSelect={onSelectAssignment}
+                                isRowMuted={assignment => assignment.status === 'INACTIVE' || assignment.status === 'COMPLETED'}
+                                columns={[
+                                    { label: 'Name', minWidth: 150, value: assignment => assignment.crewName },
+                                    { label: 'Role', minWidth: 115, value: assignment => CREW_ROLE_LABELS[assignment.crewRole as CrewRole] || assignment.crewRole },
+                                    { label: 'Project', minWidth: 105, value: assignment => formatCrewProjectCode(assignment.projectCode) },
+                                    { label: 'Start', minWidth: 100, value: assignment => formatDate(assignment.startDate), sortValue: assignment => assignment.startDate },
+                                    { label: 'End', minWidth: 100, value: assignment => assignment.endDate ? formatDate(assignment.endDate) : 'Ongoing', sortValue: assignment => assignment.endDate },
+                                    { label: 'Status', minWidth: 100, value: assignment => assignment.status },
+                                ]}
+                            />
+                        ) : filteredAssignments.map(assign => {
                             let statusColor = '#34C759'; // Active
                             let statusBg = 'rgba(52,199,89,0.12)';
                             if (assign.status === 'COMPLETED') {
@@ -660,7 +684,7 @@ export function CrewAssignmentTab({
                                         {/* Details */}
                                         <View style={s.details}>
                                             <Text style={[s.name, { color: textColor }]} numberOfLines={1}>
-                                                {toTitleCase(assign.crewName)}
+                                                {assign.crewName}
                                             </Text>
                                             <View style={s.metadataRow}>
                                                 <Text style={[s.roleText, { color: subtextColor }]}>
@@ -735,11 +759,6 @@ export function CrewAssignmentTab({
 const s = StyleSheet.create({
     container: {
         flex: 1,
-    },
-    metricsScroll: {
-        paddingHorizontal: 20,
-        paddingBottom: 0,
-        gap: 0,
     },
     metricCard: {
         width: 150,
@@ -953,6 +972,7 @@ const s = StyleSheet.create({
         borderWidth: 1,
         maxWidth: 100,
     },
+    tableControlPill: { maxWidth: 180, flexShrink: 0 },
     controlPillText: {
         fontSize: 13,
         fontWeight: '600',
@@ -989,4 +1009,5 @@ const s = StyleSheet.create({
         paddingHorizontal: 14,
         marginBottom: 10,
     },
+    tableSearch: { flex: 1, minWidth: 0, maxWidth: 260, height: 36, marginBottom: 0 },
 });

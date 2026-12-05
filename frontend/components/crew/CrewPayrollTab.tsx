@@ -1,3 +1,6 @@
+import { CrewListLoading } from '@/components/crew/CrewListLoading';
+import { CrewMetricsRow, crewTableMetricCard } from '@/components/crew/CrewMetricsRow';
+import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import { PillButton } from '@/components/ui/PillButton';
 import { DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -18,7 +21,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { CrewMember, DailyLog, CrewRequest, Project, INITIAL_PROJECTS, CrewRole, CREW_ROLE_LABELS, matchProjectCode } from './mockData';
+import { CrewMember, DailyLog, CrewRequest, Project, INITIAL_PROJECTS, CrewRole, CREW_ROLE_LABELS, formatCrewProjectCode, matchProjectCode } from './mockData';
 import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -39,6 +42,8 @@ try {
 }
 
 interface CrewPayrollTabProps {
+    showTable?: boolean;
+    isLoading?: boolean;
     crewMembers: CrewMember[];
     dailyLogs: DailyLog[];
     requests: CrewRequest[];
@@ -117,6 +122,8 @@ const isHolidayDate = (dateStr: string) => {
 };
 
 export function CrewPayrollTab({
+    showTable = false,
+    isLoading,
     crewMembers,
     dailyLogs,
     requests,
@@ -235,7 +242,9 @@ export function CrewPayrollTab({
         });
 
         const adj = adjustments[member.id] || { amount: 0, reason: '', proofName: '', proofUrl: '' };
-        const netPayout = basePay + holidayPay + otPay + reimburse - kasbon + adj.amount;
+        const baseWithHoliday = basePay + holidayPay;
+        const overtimeWithAdjustments = otPay + reimburse - kasbon + adj.amount;
+        const netPayout = baseWithHoliday + overtimeWithAdjustments;
 
         return {
             basePay,
@@ -247,6 +256,8 @@ export function CrewPayrollTab({
             adjustmentReason: adj.reason,
             adjustmentProofName: adj.proofName,
             adjustmentProofUrl: adj.proofUrl,
+            baseWithHoliday,
+            overtimeWithAdjustments,
             netPayout,
             totalHours,
             otHours,
@@ -316,7 +327,7 @@ export function CrewPayrollTab({
         let otHours = 0;
 
         payrollList.forEach(item => {
-            basePay += item.payroll.basePay + item.payroll.holidayPay;
+            basePay += item.payroll.baseWithHoliday;
             otPay += item.payroll.otPay;
             kasbon += item.payroll.kasbon;
             reimburse += item.payroll.reimburse;
@@ -329,6 +340,12 @@ export function CrewPayrollTab({
 
     const formatCurrency = (val: number) => {
         return `Rp ${val.toLocaleString('id-ID')}`;
+    };
+
+    const getTableAmountColor = (amount: number) => {
+        if (amount < 0) return isDark ? '#FF453A' : '#C9342A';
+        if (amount === 0) return isDark ? '#A1A1A6' : '#6E6E73';
+        return undefined;
     };
 
     const handleExport = async () => {
@@ -767,19 +784,14 @@ export function CrewPayrollTab({
 
     return (
         <View style={s.container}>
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -20, marginBottom: 12 }}
-                contentContainerStyle={s.metricsScroll}
-            >
+            <CrewMetricsRow showTable={showTable}>
                 {/* Card 1: Net Payout (Highlighted) */}
-                <View style={[s.metricCard, { backgroundColor: getCardBgColor('#34C759'), borderColor: 'transparent', borderWidth: 0 }]}>
+                <View style={[s.metricCard, showTable && crewTableMetricCard, { backgroundColor: getCardBgColor('#34C759'), borderColor: 'transparent', borderWidth: 0 }]}>
                     <View style={[s.metricIconContainer, { backgroundColor: 'rgba(52,199,89,0.15)' }]}>
                         <Ionicons name="cash" size={18} color="#34C759" />
                     </View>
                     <Text
-                        style={[s.metricValue, { color: '#34C759' }]}
+                        style={[s.metricValue, showTable && s.tableMetricValue, { color: '#34C759' }]}
                         numberOfLines={1}
                         adjustsFontSizeToFit
                         minimumFontScale={0.5}
@@ -790,12 +802,12 @@ export function CrewPayrollTab({
                 </View>
 
                 {/* Card 2: Base Pay */}
-                <View style={[s.metricCard, { backgroundColor: getCardBgColor('#007AFF'), borderColor: 'transparent', borderWidth: 0 }]}>
+                <View style={[s.metricCard, showTable && crewTableMetricCard, { backgroundColor: getCardBgColor('#007AFF'), borderColor: 'transparent', borderWidth: 0 }]}>
                     <View style={[s.metricIconContainer, { backgroundColor: 'rgba(0,122,255,0.15)' }]}>
                         <Ionicons name="business" size={18} color="#007AFF" />
                     </View>
                     <Text
-                        style={[s.metricValue, { color: '#007AFF' }]}
+                        style={[s.metricValue, showTable && s.tableMetricValue, { color: '#007AFF' }]}
                         numberOfLines={1}
                         adjustsFontSizeToFit
                         minimumFontScale={0.5}
@@ -806,12 +818,12 @@ export function CrewPayrollTab({
                 </View>
 
                 {/* Card 3: Overtime Pay */}
-                <View style={[s.metricCard, { backgroundColor: getCardBgColor('#AF52DE'), borderColor: 'transparent', borderWidth: 0 }]}>
+                <View style={[s.metricCard, showTable && crewTableMetricCard, { backgroundColor: getCardBgColor('#AF52DE'), borderColor: 'transparent', borderWidth: 0 }]}>
                     <View style={[s.metricIconContainer, { backgroundColor: 'rgba(175,82,222,0.15)' }]}>
                         <Ionicons name="time" size={18} color="#AF52DE" />
                     </View>
                     <Text
-                        style={[s.metricValue, { color: '#AF52DE' }]}
+                        style={[s.metricValue, showTable && s.tableMetricValue, { color: '#AF52DE' }]}
                         numberOfLines={1}
                         adjustsFontSizeToFit
                         minimumFontScale={0.5}
@@ -822,12 +834,12 @@ export function CrewPayrollTab({
                 </View>
 
                 {/* Card 4: Kasbon */}
-                <View style={[s.metricCard, { backgroundColor: getCardBgColor('#FF3B30'), borderColor: 'transparent', borderWidth: 0 }]}>
+                <View style={[s.metricCard, showTable && crewTableMetricCard, { backgroundColor: getCardBgColor('#FF3B30'), borderColor: 'transparent', borderWidth: 0 }]}>
                     <View style={[s.metricIconContainer, { backgroundColor: 'rgba(255,59,48,0.15)' }]}>
                         <Ionicons name="trending-down" size={18} color="#FF3B30" />
                     </View>
                     <Text
-                        style={[s.metricValue, { color: '#FF3B30' }]}
+                        style={[s.metricValue, showTable && s.tableMetricValue, { color: '#FF3B30' }]}
                         numberOfLines={1}
                         adjustsFontSizeToFit
                         minimumFontScale={0.5}
@@ -838,12 +850,12 @@ export function CrewPayrollTab({
                 </View>
 
                 {/* Card 5: Reimburse */}
-                <View style={[s.metricCard, { backgroundColor: getCardBgColor('#34C759'), borderColor: 'transparent', borderWidth: 0 }]}>
+                <View style={[s.metricCard, showTable && crewTableMetricCard, { backgroundColor: getCardBgColor('#34C759'), borderColor: 'transparent', borderWidth: 0 }]}>
                     <View style={[s.metricIconContainer, { backgroundColor: 'rgba(52,199,89,0.15)' }]}>
                         <Ionicons name="trending-up" size={18} color="#34C759" />
                     </View>
                     <Text
-                        style={[s.metricValue, { color: '#34C759' }]}
+                        style={[s.metricValue, showTable && s.tableMetricValue, { color: '#34C759' }]}
                         numberOfLines={1}
                         adjustsFontSizeToFit
                         minimumFontScale={0.5}
@@ -852,7 +864,7 @@ export function CrewPayrollTab({
                     </Text>
                     <Text style={[s.metricTitle, { color: '#34C759' }]} numberOfLines={1}>Reimburse</Text>
                 </View>
-            </ScrollView>
+            </CrewMetricsRow>
 
             {/* Unified Control Row: side-by-side selectors and actions fitted to the screen width */}
             <View style={s.unifiedControlRow}>
@@ -938,9 +950,44 @@ export function CrewPayrollTab({
                 </View>
             )}
 
-            {payrollList.length > 0 ? (
+            {isLoading ? <CrewListLoading /> : payrollList.length > 0 ? (
                 <View style={s.list}>
-                    {payrollList.map(({ member, payroll }) => {
+                    {showTable ? (
+                        <DesktopRecordTable
+                            isDark={isDark}
+                            records={payrollList.map(item => ({ id: item.member.id, ...item }))}
+                            onSelect={item => onSelectCrew?.(item.id)}
+                            columns={[
+                                { label: 'Name', minWidth: 150, value: item => item.member.name },
+                                { label: 'Role', minWidth: 110, value: item => CREW_ROLE_LABELS[item.member.role as CrewRole] || item.member.role },
+                                { label: 'Project', minWidth: 100, value: item => formatCrewProjectCode(item.member.projectCode) },
+                                {
+                                    label: 'Base Pay',
+                                    align: 'right',
+                                    minWidth: 116,
+                                    value: item => item.payroll.baseWithHoliday.toLocaleString('id-ID'),
+                                    sortValue: item => item.payroll.baseWithHoliday,
+                                    color: item => getTableAmountColor(item.payroll.baseWithHoliday),
+                                },
+                                {
+                                    label: 'Overtime',
+                                    align: 'right',
+                                    minWidth: 110,
+                                    value: item => item.payroll.overtimeWithAdjustments.toLocaleString('id-ID'),
+                                    sortValue: item => item.payroll.overtimeWithAdjustments,
+                                    color: item => getTableAmountColor(item.payroll.overtimeWithAdjustments),
+                                },
+                                {
+                                    label: 'Net Payout',
+                                    align: 'right',
+                                    minWidth: 125,
+                                    value: item => item.payroll.netPayout.toLocaleString('id-ID'),
+                                    sortValue: item => item.payroll.netPayout,
+                                    color: item => getTableAmountColor(item.payroll.netPayout),
+                                },
+                            ]}
+                        />
+                    ) : payrollList.map(({ member, payroll }) => {
                         const isExpanded = (onSelectCrew ? selectedCrewId : expandedCrewId) === member.id;
                         return (
                             <View key={member.id} style={[s.payoutCard, { backgroundColor: cardBg, borderColor: isExpanded ? '#8B5CF6' : cardBorder }]}>
@@ -1115,11 +1162,6 @@ const s = StyleSheet.create({
     container: {
         flex: 1,
     },
-    metricsScroll: {
-        paddingHorizontal: 20,
-        paddingBottom: 0,
-        gap: 0,
-    },
     metricCard: {
         width: 150,
         height: 110,
@@ -1129,6 +1171,7 @@ const s = StyleSheet.create({
         marginRight: 12,
         justifyContent: 'space-between',
     },
+    tableMetricValue: { fontSize: 18 },
     metricHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',

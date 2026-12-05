@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Alert } from 'react-native';
-import { 
+import {
     Host,
-    BottomSheet, 
-    HStack, 
-    VStack, 
-    Spacer, 
+    BottomSheet,
+    HStack,
+    VStack,
+    Spacer,
     Text as SwiftUIText,
     Image,
     Button,
@@ -20,10 +20,11 @@ import * as Haptics from 'expo-haptics';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import { FormaBlue } from '@/constants/theme';
 import { useTheme } from '@/context/ThemeContext';
 import { Action, TaskAttachment, Project } from '@/constants/MockData';
 import { getProjects } from '@/lib/api/projects';
-import { getProfiles, getProjectWbs, createActionApi, uploadTaskAttachment, WBS_TEMPLATES } from '@/lib/api/tasks';
+import { getProfiles, createActionApi, uploadTaskAttachment } from '@/lib/api/tasks';
 import { useUserContext } from '@/context/UserProvider';
 import { useTenantContext } from '@/context/TenantContext';
 
@@ -33,6 +34,7 @@ const MODULE_OPTIONS = [
     { id: 'resources', label: 'Resources' },
     { id: 'people', label: 'People' },
     { id: 'clock', label: 'Clock' },
+    { id: 'report', label: 'Report' },
     { id: 'crew', label: 'Crew' },
 ];
 
@@ -51,6 +53,7 @@ export interface SwiftUIAddActionSheetProps {
     onClose: () => void;
     onSave: (action: Action) => void;
     defaultProjectId?: string;
+    isEmbedded?: boolean;
 }
 
 export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
@@ -58,13 +61,15 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
     onClose,
     onSave,
     defaultProjectId,
+    isEmbedded = false,
 }) => {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const sheetBg = 'clear';
     const { profile, isAuthenticated } = useUserContext();
     const { activeTenant, activeWorkspace } = useTenantContext();
-    
+    const moduleOptions = MODULE_OPTIONS;
+
     const textColor = isDark ? '#FFFFFF' : '#1C1C1E';
     const subtextColor = isDark ? '#C7C7CC' : 'gray';
     const nativeControlTextColor = isDark ? '#FFFFFF' : '#000000';
@@ -89,8 +94,9 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
     const [moduleIndex, setModuleIndex] = useState(0); // Default 'None'
 
     // Attachments
-    const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
+    const [attachments, setAttachments] = useState<Array<TaskAttachment & { source?: 'link' }>>([]);
     const [linkInput, setLinkInput] = useState('');
+    const [showLinkInput, setShowLinkInput] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
@@ -102,9 +108,12 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
 
     // Reset when sheet is opened
     useEffect(() => {
+        let active = true;
         if (isOpened && isAuthenticated) {
             setTitle('');
             setProjectIndex(0);
+            setProjects([]);
+            setProfiles([]);
             setActionTypeIndex(0);
             setPriorityIndex(1);
             setDueDate(new Date());
@@ -116,11 +125,11 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
             setModuleIndex(0);
             setAttachments([]);
             setLinkInput('');
+            setShowLinkInput(false);
 
-            Promise.all([
-                getProjects(activeWorkspace?.id),
-                getProfiles()
-            ]).then(([projs, profs]) => {
+            const tenantId = activeTenant?.id;
+            Promise.all([getProjects(activeWorkspace?.id), getProfiles(tenantId)]).then(([projs, profs]) => {
+                if (!active) return;
                 setProjects(projs);
                 setProfiles(profs);
                 if (defaultProjectId && projs.length > 0) {
@@ -133,22 +142,22 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 console.error('Failed to load add action setup data on iOS:', err);
             });
         }
-    }, [isOpened, isAuthenticated, defaultProjectId]);
+        return () => { active = false; };
+    }, [isOpened, isAuthenticated, defaultProjectId, activeTenant?.id, activeWorkspace?.id]);
 
     const handleSave = async () => {
         if (!title.trim()) {
             Alert.alert('Error', 'Please enter an action title');
             return;
         }
-        if (projects.length === 0) {
-            Alert.alert('Error', 'No projects loaded.');
+        const selectedProject = projects[projectIndex];
+        if (!selectedProject) {
+            Alert.alert('Select Project', 'Please select a project for this action.');
             return;
         }
 
         setIsSaving(true);
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-        const selectedProject = projects[projectIndex];
 
         // Formatted dates
         const dateStr = dueDate.toISOString().split('T')[0];
@@ -157,7 +166,7 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
         const timeStr = `${hours}:${minutes}`;
 
         // Module linking
-        const selectedModule = MODULE_OPTIONS[moduleIndex];
+        const selectedModule = moduleOptions[moduleIndex];
         const moduleVal = selectedModule.id === 'none' ? 'other' : selectedModule.id as any;
 
         // Action type selected
@@ -181,7 +190,7 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
             };
 
             const createdAction = await createActionApi(payload, selectedReviewers);
-            
+
             if (createdAction) {
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 onSave(createdAction);
@@ -203,20 +212,20 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 type: '*/*',
                 copyToCacheDirectory: true
             });
-            
+
             if (!result.canceled && result.assets && result.assets.length > 0) {
                 const asset = result.assets[0];
                 setIsUploading(true);
-                
+
                 const base64 = await FileSystem.readAsStringAsync(asset.uri, {
                     encoding: FileSystem.EncodingType.Base64
                 });
-                
+
                 const ext = asset.name.split('.').pop() || 'dat';
                 const mimeType = asset.mimeType || 'application/octet-stream';
-                
+
                 const uploadedPath = await uploadTaskAttachment(base64, ext, mimeType);
-                
+
                 setAttachments(prev => [
                     ...prev,
                     {
@@ -243,27 +252,27 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 Alert.alert('Permission Denied', 'Permission to access media library is required.');
                 return;
             }
-            
+
             const result = await ImagePicker.launchImageLibraryAsync({
                 mediaTypes: ['images'],
                 allowsEditing: false,
                 quality: 0.8,
             });
-            
+
             if (!result.canceled && result.assets && result.assets.length > 0) {
                 const asset = result.assets[0];
                 setIsUploading(true);
-                
+
                 const base64 = await FileSystem.readAsStringAsync(asset.uri, {
                     encoding: FileSystem.EncodingType.Base64
                 });
-                
+
                 const ext = asset.uri.split('.').pop() || 'jpg';
                 const mimeType = asset.mimeType || 'image/jpeg';
-                
+
                 const uploadedPath = await uploadTaskAttachment(base64, ext, mimeType);
                 const fileName = asset.fileName || `photo-${Date.now()}.${ext}`;
-                
+
                 setAttachments(prev => [
                     ...prev,
                     {
@@ -295,10 +304,12 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
                 id: `att-${Date.now()}`,
                 uri: url,
                 name: linkInput.trim(),
-                type: 'file'
+                type: 'file',
+                source: 'link'
             }
         ]);
         setLinkInput('');
+        setShowLinkInput(false);
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     };
 
@@ -329,244 +340,270 @@ export const SwiftUIAddActionSheet: React.FC<SwiftUIAddActionSheetProps> = ({
 
     const selectedReviewersList = profiles.filter(m => selectedReviewers.includes(m.id));
 
+    const reviewers = selectedReviewersList.map(member => (
+            <HStack key={member.id} alignment="center" modifiers={[padding({ vertical: 4 })]}>
+                <SwiftUIText color={textColor}>{member.name}</SwiftUIText>
+                <Spacer />
+                <Button
+                    systemImage="xmark.circle.fill"
+                    color="gray"
+                    onPress={() => toggleReviewer(member.id)}
+                    modifiers={[frame({ width: 28, height: 28 })]}
+                />
+            </HStack>
+    ));
+    const reviewerPicker = (
+        <Picker
+            options={[selectedReviewers.length ? 'Edit' : 'Assign Reviewers', 'Assign to All', ...profiles.map(p => selectedReviewers.includes(p.id) ? `✓ ${p.name}` : p.name)]}
+            selectedIndex={0}
+            onOptionSelected={(e) => {
+                const idx = e.nativeEvent.index;
+                if (idx === 1) {
+                    setSelectedReviewers(profiles.map(p => p.id));
+                } else if (idx > 1) {
+                    const selectedProfile = profiles[idx - 2];
+                    if (selectedProfile) {
+                        toggleReviewer(selectedProfile.id);
+                    }
+                }
+            }}
+            variant="menu"
+            color={nativeControlTextColor}
+            modifiers={[tint(FormaBlue[400])]}
+        />
+    );
+    const content = (
+        <VStack spacing={0} modifiers={[
+            ...(isEmbedded ? [frame({ maxWidth: Infinity, maxHeight: Infinity })] : [ignoreSafeArea({ edges: 'bottom' })]),
+            background(sheetBg)
+        ]}>
+            {/* Header */}
+            <HStack alignment="center" modifiers={[padding({ top: 12, leading: 20, trailing: 20, bottom: 8 })]}>
+                <SwiftUIText size={22} weight="bold" color={textColor}>
+                    Add New Action
+                </SwiftUIText>
+                <Spacer />
+                <Button
+                    systemImage="xmark"
+                    role="cancel"
+                    color="gray"
+                    onPress={onClose}
+                />
+            </HStack>
+
+            {/* Form Scroll View */}
+            <Form modifiers={[background(sheetBg)]}>
+                <Section title="General Information">
+                    <TextField
+                        placeholder="Action Title"
+                        defaultValue={title}
+                        onChangeText={setTitle}
+                        modifiers={[tint('#007AFF')]}
+                    />
+                    {projects.length > 0 && (
+                        <Picker
+                            label="Project"
+                            options={projects.map(p => p.code ? `${p.code} - ${p.title}` : p.title)}
+                            selectedIndex={projectIndex}
+                            onOptionSelected={(e) => handleProjectChanged(e.nativeEvent.index)}
+                            variant="menu"
+                            color={nativeControlTextColor}
+                            modifiers={[tint('#007AFF')]}
+                        />
+                    )}
+
+                    <Picker
+                        label="Action Type"
+                        options={ACTION_TYPES.map(o => o.label)}
+                        selectedIndex={actionTypeIndex}
+                        onOptionSelected={(e) => setActionTypeIndex(e.nativeEvent.index)}
+                        variant="menu"
+                        color={nativeControlTextColor}
+                        modifiers={[tint('#007AFF')]}
+                    />
+                    <VStack alignment="leading" spacing={4} modifiers={[padding({ vertical: 6 })]}>
+                        <SwiftUIText size={13} color={subtextColor}>Priority</SwiftUIText>
+                        <Picker
+                            options={['Low', 'Medium', 'High', 'Urgent']}
+                            selectedIndex={priorityIndex}
+                            onOptionSelected={(e) => setPriorityIndex(e.nativeEvent.index)}
+                            variant="segmented"
+                            modifiers={[tint(getPriorityColor(priorityIndex))]}
+                        />
+                    </VStack>
+                </Section>
+
+                <Section title="Timeline & Deadline">
+                    <DateTimePicker
+                        title="Due Date"
+                        initialDate={dueDate.toISOString()}
+                        onDateSelected={(date) => setDueDate(date)}
+                        variant="compact"
+                        displayedComponents="date"
+                        color={nativeControlTextColor}
+                        modifiers={[tint('#007AFF')]}
+                    />
+                    <DateTimePicker
+                        title="Due Time"
+                        initialDate={dueTime.toISOString()}
+                        onDateSelected={(time) => setDueTime(time)}
+                        variant="compact"
+                        displayedComponents="hourAndMinute"
+                        color={nativeControlTextColor}
+                        modifiers={[tint('#007AFF')]}
+                    />
+                </Section>
+
+                <Section title="Reviewers">
+                    {isEmbedded ? (
+                        <HStack alignment="top" spacing={10}>
+                            <VStack alignment="leading" spacing={4}>{reviewers}</VStack>
+                            <Spacer />
+                            {reviewerPicker}
+                        </HStack>
+                    ) : (
+                        <>
+                            {reviewers}
+                            {reviewerPicker}
+                        </>
+                    )}
+                </Section>
+
+                <Section title="Module Integration">
+                    <Picker
+                        label="Link to Module"
+                        options={moduleOptions.map(o => o.label)}
+                        selectedIndex={moduleIndex}
+                        onOptionSelected={(e) => setModuleIndex(e.nativeEvent.index)}
+                        variant="menu"
+                        color={nativeControlTextColor}
+                        modifiers={[tint('#007AFF')]}
+                    />
+                </Section>
+
+                {/* Attachments Section */}
+                <Section title="Attachments">
+                    {attachments.map(att => {
+                        const isLink = att.source === 'link';
+                        return (
+                            <HStack key={att.id} alignment="center" modifiers={[padding({ vertical: 4 })]}>
+                                <Image systemName={isLink ? "link" : (att.type === 'image' ? "photo" : "doc")} size={16} color={subtextColor} />
+                                <SwiftUIText color={textColor} size={14} modifiers={[padding({ leading: 6 })]}>
+                                    {att.name}
+                                </SwiftUIText>
+                                <Spacer />
+                                <Button
+                                    systemImage="trash.circle.fill"
+                                    color="red"
+                                    onPress={() => handleRemoveAttachment(att.id)}
+                                    modifiers={[frame({ width: 28, height: 28 })]}
+                                />
+                            </HStack>
+                        );
+                    })}
+                    <HStack spacing={12} modifiers={[padding({ vertical: 6 })]}>
+                        {isEmbedded && (
+                            <Button systemImage="link" color={FormaBlue[400]} onPress={() => setShowLinkInput(open => !open)}>Link</Button>
+                        )}
+                        <Button
+                            onPress={handlePickImage}
+                            modifiers={[buttonStyle('plain')]}
+                        >
+                            <HStack spacing={4}>
+                                <Image systemName="photo.on.rectangle" size={16} color="#007AFF" />
+                                <SwiftUIText color="#007AFF" size={14} weight="medium">{isEmbedded ? 'Photo' : 'Pick Photo'}</SwiftUIText>
+                            </HStack>
+                        </Button>
+                        <Spacer />
+                        <Button
+                            onPress={handlePickFile}
+                            modifiers={[buttonStyle('plain')]}
+                        >
+                            <HStack spacing={4}>
+                                <Image systemName="doc.badge.plus" size={16} color="#007AFF" />
+                                <SwiftUIText color="#007AFF" size={14} weight="medium">{isEmbedded ? 'File' : 'Upload File'}</SwiftUIText>
+                            </HStack>
+                        </Button>
+                    </HStack>
+
+                    {(!isEmbedded || showLinkInput) && (
+                        <HStack alignment="center" spacing={8} modifiers={[padding({ vertical: 4 })]}>
+                            <TextField
+                                placeholder="Add web link..."
+                                defaultValue={linkInput}
+                                onChangeText={setLinkInput}
+                                modifiers={[tint('#007AFF')]}
+                            />
+                            <Button
+                                onPress={handleAddLink}
+                                modifiers={[disabled(!linkInput.trim())]}
+                            >
+                                <SwiftUIText color="#007AFF" weight="medium">Add</SwiftUIText>
+                            </Button>
+                        </HStack>
+                    )}
+                    {isUploading && (
+                        <HStack spacing={8} modifiers={[padding({ vertical: 4 })]}>
+                            <SwiftUIText size={12} color={subtextColor}>Uploading files to server...</SwiftUIText>
+                        </HStack>
+                    )}
+                </Section>
+
+                <Section title="Notes / Description">
+                    <TextField
+                        placeholder="Additional details..."
+                        defaultValue={description}
+                        onChangeText={setDescription}
+                        modifiers={[tint('#007AFF')]}
+                    />
+                </Section>
+            </Form>
+
+            {/* Create Button Footer */}
+            <VStack modifiers={[
+                padding({ leading: 20, trailing: 20, top: 10, bottom: 28 }),
+                background(sheetBg)
+            ]}>
+                <Button
+                    variant="glassProminent"
+                    color="#0036F8"
+                    onPress={handleSave}
+                    modifiers={[
+                        frame({ maxWidth: Infinity }),
+                        cornerRadius(999),
+                        disabled(isSaving || isUploading)
+                    ]}
+                >
+                    <HStack alignment="center" spacing={6} modifiers={[
+                        frame({ maxWidth: Infinity }),
+                        frame({ height: 42 })
+                    ]}>
+                        <Spacer />
+                        {isSaving ? (
+                            <SwiftUIText weight="semibold" size={17} color="#FFFFFF">Creating...</SwiftUIText>
+                        ) : (
+                            <SwiftUIText weight="semibold" size={17} color="#FFFFFF">Create Action</SwiftUIText>
+                        )}
+                        <Spacer />
+                    </HStack>
+                </Button>
+            </VStack>
+            </VStack>
+    );
+    const colorScheme = isDark ? 'dark' : 'light';
+
+    if (isEmbedded) {
+        return isOpened ? <Host style={{ flex: 1 }} colorScheme={colorScheme}>{content}</Host> : null;
+    }
+
     return (
-        <Host style={{ position: 'absolute', width: 0, height: 0 }} colorScheme={isDark ? 'dark' : 'light'}>
+        <Host style={{ position: 'absolute', width: 0, height: 0 }} colorScheme={colorScheme}>
             <BottomSheet
                 isOpened={isOpened}
                 presentationDetents={[0.9]}
-                onIsOpenedChange={(opened) => {
-                        if (!opened) onClose();
-                    }}
-                >
-                <VStack spacing={0} modifiers={[
-                    ignoreSafeArea({ edges: 'bottom' }),
-                    background(sheetBg)
-                ]}>
-                    {/* Header */}
-                    <HStack alignment="center" modifiers={[padding({ top: 12, leading: 20, trailing: 20, bottom: 8 })]}>
-                        <SwiftUIText size={22} weight="bold" color={textColor}>
-                            Add New Action
-                        </SwiftUIText>
-                        <Spacer />
-                        <Button
-                            systemImage="xmark"
-                            role="cancel"
-                            color="gray"
-                            onPress={onClose}
-                        />
-                    </HStack>
-
-                    {/* Form Scroll View */}
-                    <Form modifiers={[background(sheetBg)]}>
-                        <Section title="General Information">
-                            <TextField
-                                placeholder="Action Title"
-                                defaultValue={title}
-                                onChangeText={setTitle}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                            {projects.length > 0 && (
-                                <Picker
-                                    label="Project"
-                                    options={projects.map(p => `${p.code} - ${p.title}`)}
-                                    selectedIndex={projectIndex}
-                                    onOptionSelected={(e) => handleProjectChanged(e.nativeEvent.index)}
-                                    variant="menu"
-                                    color={nativeControlTextColor}
-                                    modifiers={[tint('#007AFF')]}
-                                />
-                            )}
-
-                            <Picker
-                                label="Action Type"
-                                options={ACTION_TYPES.map(o => o.label)}
-                                selectedIndex={actionTypeIndex}
-                                onOptionSelected={(e) => setActionTypeIndex(e.nativeEvent.index)}
-                                variant="menu"
-                                color={nativeControlTextColor}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                            <VStack alignment="leading" spacing={4} modifiers={[padding({ vertical: 6 })]}>
-                                <SwiftUIText size={13} color={subtextColor}>Priority</SwiftUIText>
-                                <Picker
-                                    options={['Low', 'Medium', 'High', 'Urgent']}
-                                    selectedIndex={priorityIndex}
-                                    onOptionSelected={(e) => setPriorityIndex(e.nativeEvent.index)}
-                                    variant="segmented"
-                                    modifiers={[tint(getPriorityColor(priorityIndex))]}
-                                />
-                            </VStack>
-                        </Section>
-
-                        <Section title="Timeline & Deadline">
-                            <DateTimePicker
-                                title="Due Date"
-                                initialDate={dueDate.toISOString()}
-                                onDateSelected={(date) => setDueDate(date)}
-                                variant="compact"
-                                displayedComponents="date"
-                                color={nativeControlTextColor}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                            <DateTimePicker
-                                title="Due Time"
-                                initialDate={dueTime.toISOString()}
-                                onDateSelected={(time) => setDueTime(time)}
-                                variant="compact"
-                                displayedComponents="hourAndMinute"
-                                color={nativeControlTextColor}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                        </Section>
-
-                        <Section title="Reviewers">
-                            {selectedReviewersList.map(member => (
-                                <HStack key={member.id} alignment="center" modifiers={[padding({ vertical: 4 })]}>
-                                    <SwiftUIText color={textColor}>{member.name}</SwiftUIText>
-                                    <Spacer />
-                                    <Button 
-                                        systemImage="minus.circle.fill" 
-                                        color="red" 
-                                        onPress={() => toggleReviewer(member.id)}
-                                        modifiers={[frame({ width: 28, height: 28 })]}
-                                    />
-                                </HStack>
-                            ))}
-                            <Picker
-                                options={['Assign Reviewer...', 'Assign to All', ...profiles.map(p => selectedReviewers.includes(p.id) ? `✓ ${p.name}` : p.name)]}
-                                selectedIndex={0}
-                                onOptionSelected={(e) => {
-                                    const idx = e.nativeEvent.index;
-                                    if (idx === 1) {
-                                        setSelectedReviewers(profiles.map(p => p.id));
-                                    } else if (idx > 1) {
-                                        const selectedProfile = profiles[idx - 2];
-                                        if (selectedProfile) {
-                                            toggleReviewer(selectedProfile.id);
-                                        }
-                                    }
-                                }}
-                                variant="menu"
-                                color={nativeControlTextColor}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                        </Section>
-
-                        <Section title="Module Integration">
-                            <Picker
-                                label="Link to Module"
-                                options={MODULE_OPTIONS.map(o => o.label)}
-                                selectedIndex={moduleIndex}
-                                onOptionSelected={(e) => setModuleIndex(e.nativeEvent.index)}
-                                variant="menu"
-                                color={nativeControlTextColor}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                        </Section>
-
-                        {/* Attachments Section */}
-                        <Section title="Attachments (Links & Files)">
-                            {attachments.map(att => {
-                                const isLink = att.uri.startsWith('http');
-                                return (
-                                    <HStack key={att.id} alignment="center" modifiers={[padding({ vertical: 4 })]}>
-                                        <Image systemName={isLink ? "link" : (att.type === 'image' ? "photo" : "doc")} size={16} color={subtextColor} />
-                                        <SwiftUIText color={textColor} size={14} modifiers={[padding({ leading: 6 })]}>
-                                            {att.name}
-                                        </SwiftUIText>
-                                        <Spacer />
-                                        <Button 
-                                            systemImage="trash" 
-                                            color="red" 
-                                            onPress={() => handleRemoveAttachment(att.id)}
-                                            modifiers={[frame({ width: 28, height: 28 })]}
-                                        />
-                                    </HStack>
-                                );
-                            })}
-                            <HStack alignment="center" spacing={8} modifiers={[padding({ vertical: 4 })]}>
-                                <TextField 
-                                    placeholder="Add web link..." 
-                                    defaultValue={linkInput} 
-                                    onChangeText={setLinkInput}
-                                    modifiers={[tint('#007AFF')]}
-                                />
-                                <Button 
-                                    onPress={handleAddLink} 
-                                    modifiers={[disabled(!linkInput.trim())]}
-                                >
-                                    <SwiftUIText color="#007AFF" weight="medium">Add</SwiftUIText>
-                                </Button>
-                            </HStack>
-                            <HStack spacing={12} modifiers={[padding({ vertical: 6 })]}>
-                                <Button
-                                    onPress={handlePickImage}
-                                    modifiers={[buttonStyle('plain')]}
-                                >
-                                    <HStack spacing={4}>
-                                        <Image systemName="photo.on.rectangle" size={16} color="#007AFF" />
-                                        <SwiftUIText color="#007AFF" size={14} weight="medium">Pick Photo</SwiftUIText>
-                                    </HStack>
-                                </Button>
-                                <Spacer />
-                                <Button
-                                    onPress={handlePickFile}
-                                    modifiers={[buttonStyle('plain')]}
-                                >
-                                    <HStack spacing={4}>
-                                        <Image systemName="doc.badge.plus" size={16} color="#34C759" />
-                                        <SwiftUIText color="#34C759" size={14} weight="medium">Upload File</SwiftUIText>
-                                    </HStack>
-                                </Button>
-                            </HStack>
-
-                            {isUploading && (
-                                <HStack spacing={8} modifiers={[padding({ vertical: 4 })]}>
-                                    <SwiftUIText size={12} color={subtextColor}>Uploading files to server...</SwiftUIText>
-                                </HStack>
-                            )}
-                        </Section>
-
-                        <Section title="Notes / Description">
-                            <TextField
-                                placeholder="Additional details..."
-                                defaultValue={description}
-                                onChangeText={setDescription}
-                                modifiers={[tint('#007AFF')]}
-                            />
-                        </Section>
-                    </Form>
-
-                    {/* Create Button Footer */}
-                    <VStack modifiers={[
-                        padding({ leading: 20, trailing: 20, top: 10, bottom: 28 }),
-                        background(sheetBg)
-                    ]}>
-                        <Button
-                            variant="glassProminent"
-                            color="#007AFF"
-                            onPress={handleSave}
-                            modifiers={[
-                                frame({ maxWidth: Infinity }), 
-                                cornerRadius(999),
-                                disabled(isSaving || isUploading)
-                            ]}
-                        >
-                            <HStack alignment="center" spacing={6} modifiers={[
-                                frame({ maxWidth: Infinity }),
-                                frame({ height: 42 })
-                            ]}>
-                                <Spacer />
-                                {isSaving ? (
-                                    <SwiftUIText weight="semibold" size={17} color="#FFFFFF">Creating...</SwiftUIText>
-                                ) : (
-                                    <SwiftUIText weight="semibold" size={17} color="#FFFFFF">Create Action</SwiftUIText>
-                                )}
-                                <Spacer />
-                            </HStack>
-                        </Button>
-                    </VStack>
-                    </VStack>
+                onIsOpenedChange={opened => { if (!opened) onClose(); }}
+            >
+                {content}
             </BottomSheet>
         </Host>
     );

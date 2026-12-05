@@ -1,3 +1,6 @@
+import { CrewListLoading } from '@/components/crew/CrewListLoading';
+import { CrewMetricsRow, crewTableMetricCard } from '@/components/crew/CrewMetricsRow';
+import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import { DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
@@ -18,7 +21,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { CrewRequest, RequestType, RequestStatus, CREW_ROLE_LABELS, Project, INITIAL_PROJECTS, CrewRole, matchProjectCode } from './mockData';
+import { CrewRequest, RequestType, RequestStatus, CREW_ROLE_LABELS, Project, INITIAL_PROJECTS, CrewRole, formatCrewProjectCode, matchProjectCode } from './mockData';
 import { PillButton } from '../ui/PillButton';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
@@ -86,6 +89,8 @@ try {
 }
 
 interface CrewRequestsTabProps {
+    showTable?: boolean;
+    isLoading?: boolean;
     requests: CrewRequest[];
     onAddRequest: () => void;
     onApproveRequest: (id: string) => void;
@@ -105,6 +110,8 @@ interface CrewRequestsTabProps {
 }
 
 export function CrewRequestsTab({
+    showTable = false,
+    isLoading,
     requests,
     onAddRequest,
     onApproveRequest,
@@ -165,6 +172,11 @@ export function CrewRequestsTab({
         ];
     }, [projects]);
 
+    const getRequestTypeLabel = (type: RequestType) =>
+        type === 'KASBON' ? 'Cash Advance' : toTitleCase(type);
+
+    const pendingTextColor = isDark ? '#FF9F0A' : '#A64B00';
+
     // Build type items for SearchablePicker
     const typeItems = useMemo(() => [
         { id: 'ALL', label: 'All Types', sublabel: 'ALL' },
@@ -174,7 +186,7 @@ export function CrewRequestsTab({
     ], []);
 
     // Type & project labels for pills
-    const typePillLabel = typeFilter === 'ALL' ? (isCompact ? 'All' : 'All Types') : typeFilter === 'LEAVE' ? 'Leave' : typeFilter === 'KASBON' ? 'Cash Advance' : 'Reimburse';
+    const typePillLabel = typeFilter === 'ALL' ? (isCompact ? 'All' : 'All Types') : getRequestTypeLabel(typeFilter);
     const projectPillLabel = selectedProjectCode === 'ALL' ? (isCompact ? 'All' : 'All Projects') : (selectedProjectCode.split('-')[1] || selectedProjectCode);
 
     const weeklyEndDate = useMemo(() => addDays(weeklyStartDate, 6), [weeklyStartDate]);
@@ -640,16 +652,12 @@ export function CrewRequestsTab({
     return (
         <View style={s.container}>
             {/* Top Summary Metrics Cards Row */}
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -20, marginBottom: 12 }}
-                contentContainerStyle={s.metricsScroll}
-            >
+            <CrewMetricsRow showTable={showTable}>
                 {/* Card 1: Total */}
                 <TouchableOpacity
                     style={[
                         s.metricCard,
+                        showTable && crewTableMetricCard,
                         {
                             backgroundColor: getCardBgColor('ALL', '#007AFF'),
                             borderColor: 'transparent',
@@ -672,6 +680,7 @@ export function CrewRequestsTab({
                 <TouchableOpacity
                     style={[
                         s.metricCard,
+                        showTable && crewTableMetricCard,
                         {
                             backgroundColor: getCardBgColor('PENDING', '#FF9500'),
                             borderColor: 'transparent',
@@ -694,6 +703,7 @@ export function CrewRequestsTab({
                 <TouchableOpacity
                     style={[
                         s.metricCard,
+                        showTable && crewTableMetricCard,
                         {
                             backgroundColor: getCardBgColor('APPROVED', '#34C759'),
                             borderColor: 'transparent',
@@ -716,6 +726,7 @@ export function CrewRequestsTab({
                 <TouchableOpacity
                     style={[
                         s.metricCard,
+                        showTable && crewTableMetricCard,
                         {
                             backgroundColor: getCardBgColor('REJECTED', '#FF3B30'),
                             borderColor: 'transparent',
@@ -733,7 +744,7 @@ export function CrewRequestsTab({
                     </View>
                     <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>Rejected</Text>
                 </TouchableOpacity>
-            </ScrollView>
+            </CrewMetricsRow>
 
             {/* ─── Finance-style control row: Project pill + Type pill + Date Navigator + Search icon fitted to screen width ─── */}
             <View style={s.controlRow}>
@@ -832,10 +843,29 @@ export function CrewRequestsTab({
             )}
 
             {/* Requests List */}
-            {filteredRequests.length > 0 ? (
+            {isLoading ? <CrewListLoading /> : filteredRequests.length > 0 ? (
                 <View style={s.list}>
-                    {filteredRequests.map(req => {
-                        let statusColor = '#FF9500'; // Pending
+                    {showTable ? (
+                        <DesktopRecordTable
+                            isDark={isDark}
+                            records={filteredRequests}
+                            onSelect={onSelectRequest}
+                            columns={[
+                                { label: 'Name', minWidth: 150, value: request => request.crewName },
+                                { label: 'Type', minWidth: 115, value: request => getRequestTypeLabel(request.type) },
+                                { label: 'Project', minWidth: 100, value: request => formatCrewProjectCode(request.projectCode) },
+                                { label: 'Date', minWidth: 110, value: request => formatLeaveDate(request.startDate), sortValue: request => request.startDate },
+                                { label: 'Amount', minWidth: 115, value: request => request.amount == null ? undefined : formatCurrency(request.amount), sortValue: request => request.amount },
+                                {
+                                    label: 'Status',
+                                    minWidth: 100,
+                                    value: request => toTitleCase(request.status),
+                                    color: request => request.status === 'PENDING' ? pendingTextColor : undefined,
+                                },
+                            ]}
+                        />
+                    ) : filteredRequests.map(req => {
+                        let statusColor = pendingTextColor;
                         let statusBg = 'rgba(255,149,0,0.12)';
                         let statusIcon = 'time-outline';
 
@@ -910,7 +940,7 @@ export function CrewRequestsTab({
                                             </View>
                                             <View>
                                                 <Text style={[s.crewName, { color: textColor }]}>
-                                                    {toTitleCase(req.crewName)}
+                                                    {req.crewName}
                                                 </Text>
                                                 <View style={s.metadataRow}>
                                                     <Text style={[s.roleText, { color: subtextColor }]}>
@@ -930,7 +960,7 @@ export function CrewRequestsTab({
                                         <View style={s.statusBadgeContainer}>
                                             <View style={[s.statusBadge, { backgroundColor: statusBg }]}>
                                                 <Text style={[s.statusBadgeText, { color: statusColor }]}>
-                                                    {req.status}
+                                                    {toTitleCase(req.status)}
                                                 </Text>
                                             </View>
                                         </View>
@@ -941,7 +971,7 @@ export function CrewRequestsTab({
                                         <View style={s.badgesGroup}>
                                             <View style={[s.typeBadge, { backgroundColor: typeBadgeBg }]}>
                                                 <Text style={[s.typeBadgeText, { color: typeBadgeColor }]}>
-                                                    {req.type}
+                                                    {getRequestTypeLabel(req.type)}
                                                 </Text>
                                             </View>
                                         </View>
@@ -1000,11 +1030,11 @@ export function CrewRequestsTab({
                     </View>
                     <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 24, maxWidth: 820, width: '100%', alignSelf: 'center', gap: 20 }}>
                         <View style={{ backgroundColor: cardBg, borderColor: cardBorder, borderWidth: 1, borderRadius: 20, padding: 20, gap: 12 }}>
-                            <Text style={{ color: textColor, fontSize: 22, fontWeight: '700' }}>{toTitleCase(selectedRequest.crewName)}</Text>
+                            <Text style={{ color: textColor, fontSize: 22, fontWeight: '700' }}>{selectedRequest.crewName}</Text>
                             <Text style={{ color: subtextColor, fontSize: 14 }}>{CREW_ROLE_LABELS[selectedRequest.crewRole]} · {selectedRequest.projectCode}</Text>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 16 }}>
-                                <Text style={{ color: '#8B5CF6', fontWeight: '700', fontSize: 13 }}>{selectedRequest.type === 'KASBON' ? 'CASH ADVANCE' : selectedRequest.type}</Text>
-                                <Text style={{ color: selectedRequest.status === 'APPROVED' ? '#34C759' : selectedRequest.status === 'REJECTED' ? '#FF3B30' : '#FF9500', fontWeight: '700', fontSize: 13 }}>{selectedRequest.status}</Text>
+                                <Text style={{ color: '#8B5CF6', fontWeight: '700', fontSize: 13 }}>{getRequestTypeLabel(selectedRequest.type)}</Text>
+                                <Text style={{ color: selectedRequest.status === 'APPROVED' ? '#34C759' : selectedRequest.status === 'REJECTED' ? '#FF3B30' : selectedRequest.status === 'PENDING' ? pendingTextColor : subtextColor, fontWeight: '700', fontSize: 13 }}>{toTitleCase(selectedRequest.status)}</Text>
                             </View>
                             <Text style={{ color: textColor, fontSize: 28, fontWeight: '700' }}>{selectedRequest.type === 'LEAVE' ? formatLeaveDate(selectedRequest.startDate) + ' → ' + (selectedRequest.endDate ? formatLeaveDate(selectedRequest.endDate) : 'Ongoing') : formatCurrency(selectedRequest.amount || 0)}</Text>
                             {selectedRequest.type !== 'LEAVE' && <Text style={{ color: subtextColor, fontSize: 14 }}>Request date · {formatLeaveDate(selectedRequest.startDate)}</Text>}
@@ -1082,11 +1112,6 @@ const s = StyleSheet.create({
         fontSize: 12,
         fontWeight: '600',
         maxWidth: 160,
-    },
-    metricsScroll: {
-        paddingHorizontal: 20,
-        paddingBottom: 0,
-        gap: 0,
     },
     metricCard: {
         width: 150,
@@ -1305,7 +1330,6 @@ const s = StyleSheet.create({
     statusBadgeText: {
         fontSize: 9,
         fontWeight: '800',
-        textTransform: 'uppercase',
     },
     divider: {
         height: 1,

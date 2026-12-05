@@ -1,3 +1,4 @@
+import { TableViewToggle, tableToolbarSurface, useDesktopTableView } from '@/components/ui/DesktopRecordTable';
 import { isFinanceSuperadmin } from '@/lib/financeRoles';
 import { useTenantContext } from '@/context/TenantContext';
 import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
@@ -42,6 +43,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { PurchasingConsolidationItem, isRequestEligibleForConsolidation } from '@/lib/api/financeConsolidation';
 import { formatDepartmentCode, fetchOrganizationDepartments } from '@/lib/api/financeSetup';
 import { fetchProjects } from '@/lib/api/finance';
+import { APP_MODE } from '@/lib/supabase';
 import {
     Host,
     Button as SwiftButton,
@@ -357,7 +359,7 @@ export default function FinanceScreen() {
     const {
         activeScope,
         setActiveScope,
-        activeWorkflowTab,
+        activeWorkflowTab: selectedWorkflowTab,
         setActiveWorkflowTab,
         purchasingRequests,
         reimbursementRequests,
@@ -381,6 +383,8 @@ export default function FinanceScreen() {
     const { profile, user, isAuthenticated } = useUserContext();
     const { tenantRole } = useTenantContext();
     const [activeSegment, setActiveSegment] = useState('overview');
+    const showSubNavigation = APP_MODE !== 'adidaya' && activeScope === 'team' && hasTeamAccess;
+    const activeWorkflowTab = APP_MODE === 'adidaya' ? 'request' : selectedWorkflowTab;
     const isManager = useMemo(() => {
         if (!profile?.role) return false;
         const roleStr = String(profile.role).toLowerCase().trim();
@@ -458,11 +462,11 @@ export default function FinanceScreen() {
 
     const { width } = useWindowDimensions();
     const isDesktopWeb = Platform.OS === 'web' && width >= 768;
-    const [financeView, setFinanceView] = useState('split');
+    const [preferFinanceTable, toggleFinanceView] = useDesktopTableView(isDesktopWeb);
     const [transactionSort, setTransactionSort] = useState<{ column: number; ascending: boolean } | null>(null);
     const [fundingSort, setFundingSort] = useState<typeof transactionSort>(null);
     const canSwitchFinanceView = ['overview', 'purchasing', 'reimbursement', 'funding', 'setup'].includes(activeSegment);
-    const isFinanceTableView = isDesktopWeb && canSwitchFinanceView && financeView === 'table';
+    const isFinanceTableView = canSwitchFinanceView && preferFinanceTable;
     const showFinanceTable = isFinanceTableView && activeSegment !== 'setup';
     const useFullWidthSetupHeader = isFinanceTableView && activeSegment === 'setup';
     const isFundingTable = activeSegment === 'funding';
@@ -1630,40 +1634,55 @@ export default function FinanceScreen() {
         );
     };
 
+    const renderSummaryCards = (cards: React.ReactNode, snap = false) => (
+        showFinanceTable ? (
+            <View style={s.tableSummaryRow}>{cards}</View>
+        ) : (
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={s.filterCardsScroll}
+                contentContainerStyle={s.filterCardsContent}
+                decelerationRate={snap ? 'fast' : undefined}
+                snapToInterval={snap ? 162 : undefined}
+            >
+                {cards}
+            </ScrollView>
+        )
+    );
+
+    const getSummaryCardLayout = (width: number) => showFinanceTable
+        ? s.tableSummaryCard
+        : { width, marginRight: 12, marginBottom: 0 };
+
     const renderFilterCards = (summaryData: any) => {
         if (!summaryData) return null;
         const keys = Object.keys(summaryData);
-        return (
-            <ScrollView
-                horizontal showsHorizontalScrollIndicator={false} style={s.filterCardsScroll} contentContainerStyle={s.filterCardsContent}>
-                {keys.map((key) => {
-                    const card = summaryData[key];
-                    if (!card) return null;
-                    const isSelected = filterStatus === key;
-                    return (
-                        <FinanceSummaryCard
-                            key={key}
-                            icon={card.icon as any}
-                            iconColor={card.color}
-                            value={(card.count ?? 0).toString()}
-                            label={card.label}
-                            subValue={formatCurrency(card.amount ?? 0)}
-                            style={{
-                                width: 150,
-                                marginRight: 12,
-                                marginBottom: 0,
-                                backgroundColor: isSelected
-                                    ? (isDark ? `${card.color}45` : `${card.color}25`)
-                                    : (isDark ? '#1C1C1E' : '#FFFFFF'),
-                                borderColor: 'transparent',
-                                borderWidth: 0,
-                            }}
-                            onPress={() => setFilterStatus(key as any)}
-                        />
-                    );
-                })}
-            </ScrollView>
-        );
+        return renderSummaryCards(keys.map((key) => {
+            const card = summaryData[key];
+            if (!card) return null;
+            const isSelected = filterStatus === key;
+            return (
+                <FinanceSummaryCard
+                    key={key}
+                    icon={card.icon as any}
+                    iconColor={card.color}
+                    value={(card.count ?? 0).toString()}
+                    label={card.label}
+                    subValue={formatCurrency(card.amount ?? 0)}
+                    style={{
+                        ...getSummaryCardLayout(150),
+                        backgroundColor: isSelected
+                            ? (isDark ? `${card.color}45` : `${card.color}25`)
+                            : (isDark ? '#1C1C1E' : '#FFFFFF'),
+                        borderColor: 'transparent',
+                        borderWidth: 0,
+                    }}
+                    onPress={() => setFilterStatus(key as any)}
+                />
+            );
+        }));
+
     };
 
     const shiftMonth = (offset: number) => {
@@ -1886,7 +1905,7 @@ export default function FinanceScreen() {
 
         return (
             <View style={s.subModuleContainer}>
-                <View style={s.grid}>
+                <View style={showFinanceTable ? s.tableSummaryRow : s.grid}>
                     {summaryCards.map((card) => (
                         <FinanceSummaryCard
                             key={card.id}
@@ -1895,6 +1914,7 @@ export default function FinanceScreen() {
                             value={card.value}
                             label={card.label}
                             subValue={card.sub}
+                            style={showFinanceTable ? s.tableSummaryCard : undefined}
                         />
                     ))}
                 </View>
@@ -2141,37 +2161,29 @@ export default function FinanceScreen() {
 
         return (
             <View style={s.subModuleContainer}>
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={s.filterCardsScroll}
-                    contentContainerStyle={s.filterCardsContent}
-                >
-                    {summaryCards.map((card) => {
-                        const isSelected = filterFundingStatus === card.id;
-                        return (
-                            <FinanceSummaryCard
-                                key={card.id}
-                                icon={card.icon as any}
-                                iconColor={card.color}
-                                value={card.value}
-                                label={card.label}
-                                subValue={card.sub}
-                                style={{
-                                    width: 145,
-                                    marginRight: 12,
-                                    marginBottom: 0,
-                                    backgroundColor: isSelected
-                                        ? (isDark ? `${card.color}45` : `${card.color}25`)
-                                        : (isDark ? '#1C1C1E' : '#FFFFFF'),
-                                    borderColor: 'transparent',
-                                    borderWidth: 0,
-                                }}
-                                onPress={() => setFilterFundingStatus(card.id as any)}
-                            />
-                        );
-                    })}
-                </ScrollView>
+                {renderSummaryCards(summaryCards.map((card) => {
+                    const isSelected = filterFundingStatus === card.id;
+                    return (
+                        <FinanceSummaryCard
+                            key={card.id}
+                            icon={card.icon as any}
+                            iconColor={card.color}
+                            value={card.value}
+                            label={card.label}
+                            subValue={card.sub}
+                            style={{
+                                ...getSummaryCardLayout(145),
+                                backgroundColor: isSelected
+                                    ? (isDark ? `${card.color}45` : `${card.color}25`)
+                                    : (isDark ? '#1C1C1E' : '#FFFFFF'),
+                                borderColor: 'transparent',
+                                borderWidth: 0,
+                            }}
+                            onPress={() => setFilterFundingStatus(card.id as any)}
+                        />
+                    );
+                }))}
+
 
                 {renderFundingControlRow()}
 
@@ -2401,7 +2413,6 @@ export default function FinanceScreen() {
             return renderReports([]);
         }
         if (activeSegment === 'purchasing') {
-            const showSubNavigation = activeScope === 'team' && hasTeamAccess;
 
             if (showSubNavigation && activeWorkflowTab === 'consolidation' && isPurchasingConEnabled) {
                 const searchFilteredConsolidations = filteredConsolidations.filter(item => {
@@ -2650,7 +2661,6 @@ export default function FinanceScreen() {
             );
         }
         if (activeSegment === 'reimbursement') {
-            const showSubNavigation = activeScope === 'team' && hasTeamAccess;
             const workflowFiltered = !showSubNavigation || activeWorkflowTab === 'request'
                 ? filteredReimbursementForStats
                 : filteredReimbursementForStats.filter(item => {
@@ -2758,30 +2768,22 @@ export default function FinanceScreen() {
                 />
 
                 {/* 2. Stat Cards */}
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={s.summaryScroll}
-                    contentContainerStyle={s.summaryScrollContent}
-                    decelerationRate="fast"
-                    snapToInterval={150 + 12}
-                >
-                    {summaryCards_v.map((card, idx) => (
-                        <FinanceSummaryCard
-                            key={idx}
-                            icon={card.icon as any}
-                            iconColor={card.color}
-                            value={card.value}
-                            valueStyle={(card as any).valueStyle}
-                            label={card.label}
-                            subValue={card.sub}
-                            subValueStyle={(card as any).subValueStyle || 'bold'}
-                            style={{ width: 150, marginRight: 12, marginBottom: 0 }}
-                            onPress={(card as any).disabled ? undefined : () => setActiveSegment(card.segment as any)}
-                            disabled={(card as any).disabled}
-                        />
-                    ))}
-                </ScrollView>
+                {renderSummaryCards(summaryCards_v.map((card, idx) => (
+                    <FinanceSummaryCard
+                        key={idx}
+                        icon={card.icon as any}
+                        iconColor={card.color}
+                        value={card.value}
+                        valueStyle={(card as any).valueStyle}
+                        label={card.label}
+                        subValue={card.sub}
+                        subValueStyle={(card as any).subValueStyle || 'bold'}
+                        style={getSummaryCardLayout(150)}
+                        onPress={(card as any).disabled ? undefined : () => setActiveSegment(card.segment as any)}
+                        disabled={(card as any).disabled}
+                    />
+                )), true)}
+
 
                 {/* 3 & 4. Recent Purchasing & Reimbursement */}
                 <View style={s.activitySection}>
@@ -2903,7 +2905,7 @@ export default function FinanceScreen() {
     const rStats_v = reimbursementStats;
 
     const financeLoadStatus = (
-        <View style={s.headerLoadingIndicator}>
+        <View style={isDesktopWeb ? undefined : s.headerLoadingIndicator}>
             {financeLoading ? (
                 <ActivityIndicator size="small" color="#159957" accessibilityLabel="Loading Finance" />
             ) : loadError ? (
@@ -2911,6 +2913,7 @@ export default function FinanceScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Reload Finance"
                     accessibilityHint={loadError}
+                    style={isDesktopWeb ? [s.headerActionCircle, tableToolbarSurface(isDark)] : undefined}
                     hitSlop={8}
                     onPress={() => void refreshData()}
                 >
@@ -2930,18 +2933,12 @@ export default function FinanceScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         {financeLoadStatus}
                         {canSwitchFinanceView && (
-                            <TouchableOpacity
-                                accessibilityRole="button"
-                                accessibilityLabel={isFinanceTableView ? 'Switch to Side by Side' : 'Switch to Table View'}
-                                onPress={() => setFinanceView(isFinanceTableView ? 'split' : 'table')}
-                                style={[s.headerActionCircle, {
-                                    backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-                                    borderWidth: isDark ? 0 : 1,
-                                    borderColor: 'rgba(0,0,0,0.08)',
-                                }]}
-                            >
-                                <MaterialCommunityIcons name={isFinanceTableView ? 'table' : 'view-split-vertical'} size={17} color={textColor} />
-                            </TouchableOpacity>
+                            <TableViewToggle
+                                table={isFinanceTableView}
+                                isDark={isDark}
+                                alternateView={activeSegment === 'setup' ? 'table' : 'card'}
+                                onPress={toggleFinanceView}
+                            />
                         )}
                         {hasTeamAccess && activeSegment !== 'petty_cash' && activeSegment !== 'funding' && (
                             <TouchableOpacity
@@ -2952,14 +2949,7 @@ export default function FinanceScreen() {
                                     }
                                     setActiveScope(nextScope);
                                 }}
-                                style={[
-                                    s.headerActionCircle,
-                                    {
-                                        backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-                                        borderWidth: isDark ? 0 : 1,
-                                        borderColor: isDark ? 'transparent' : 'rgba(0,0,0,0.08)',
-                                    }
-                                ]}
+                                style={[s.headerActionCircle, tableToolbarSurface(isDark)]}
                             >
                                 <PlatformIcon
                                     name={activeScope === 'me' ? 'person.fill' : 'person.2.fill'}
@@ -2975,10 +2965,10 @@ export default function FinanceScreen() {
                                 onPress={handleFinanceAddMenuPress}
                             >
                                 <TouchableOpacity
-                                    style={[s.headerActionCircle, { backgroundColor: '#159957' }]}
+                                    style={[s.headerActionCircle, tableToolbarSurface(isDark)]}
                                     activeOpacity={0.8}
                                 >
-                                    <Ionicons name="add" size={18} color="#FFFFFF" />
+                                    <Ionicons name="add" size={18} color={textColor} />
                                 </TouchableOpacity>
                             </ContextMenu>
                         )}
@@ -3742,8 +3732,8 @@ const s = StyleSheet.create({
     rows: { width: '100%', marginTop: 40, gap: 12 },
     row: { height: 60, borderRadius: 16, width: '100%' },
     grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 16 },
-    summaryScroll: { marginHorizontal: -20, marginBottom: 12 },
-    summaryScrollContent: { paddingHorizontal: 20, paddingBottom: 0 },
+    tableSummaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 },
+    tableSummaryCard: { flexGrow: 1, flexBasis: 132, width: 'auto', minWidth: 0, marginBottom: 0 },
     activitySection: { marginTop: 0 },
     subSectionHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
     subSectionTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.4 },

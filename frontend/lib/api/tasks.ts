@@ -1073,6 +1073,25 @@ export async function getActions(workspaceId?: string): Promise<Action[]> {
     }
 
     const profileMap = new Map(profilesData.map(p => [p.id, p]));
+    const reviewerNames = new Map(profilesData.map(profile => [profile.id, profile.name]));
+    const reviewerIds = new Set<string>();
+    for (const action of data) {
+        for (const reviewer of action.action_reviewers ?? []) {
+            if (reviewer.user_id && !reviewerNames.has(reviewer.user_id)) {
+                reviewerIds.add(reviewer.user_id);
+            }
+        }
+    }
+    if (reviewerIds.size) {
+        const { data: missingProfiles } = await supabase
+            .from('profiles')
+            .select('id, full_name, nickname')
+            .in('id', [...reviewerIds]);
+        for (const profile of missingProfiles ?? []) {
+            const name = profile.full_name || profile.nickname;
+            if (name) reviewerNames.set(profile.id, name);
+        }
+    }
     const taskMap = new Map((tasksRes.data || []).map(t => [t.id, t]));
 
     return (data || []).map((act: any) => {
@@ -1153,6 +1172,10 @@ export async function getActions(workspaceId?: string): Promise<Action[]> {
             actionType,
             description: cleanDescription || undefined,
             submitter: submitterName,
+            reviewers: (act.action_reviewers ?? []).map(({ user_id }: { user_id: string }) => ({
+                id: user_id,
+                name: reviewerNames.get(user_id) || 'Unknown reviewer',
+            })),
             attachments, // custom attachments resolved via metadata
             comments: [],
             history: []

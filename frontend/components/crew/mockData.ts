@@ -563,6 +563,16 @@ export function generateContractNumber(
     return `ADY/${seq}/${projectNum}/CAC/${romanMonth}/${year}`;
 }
 
+export function formatCrewProjectCode(projectCode?: string | null): string {
+    const normalized = (projectCode ?? '')
+        .normalize('NFKC')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+
+    return normalized.replace(/^(?:\d+-)+(?=[A-Z0-9]*[A-Z])/, '');
+}
+
 export function matchProjectCode(code1?: string, code2?: string): boolean {
     if (!code1 || !code2) return false;
     const c1 = code1.toUpperCase().trim();

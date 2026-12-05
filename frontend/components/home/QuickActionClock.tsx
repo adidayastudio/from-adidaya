@@ -11,12 +11,14 @@ import { parseIsoDate } from '@/lib/work-hours-utils';
 interface QuickActionClockProps {
     isClockedIn: boolean;
     clockInTime?: Date | string | null;
+    clockOutTime?: string | null;
+    onViewPhoto?: (type: 'IN' | 'OUT') => void;
     locationCode?: string;
     onToggle: () => void;
     variant?: 'floating' | 'card';
 }
 
-export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onToggle, variant = 'floating' }: QuickActionClockProps) {
+export function QuickActionClock({ isClockedIn, clockInTime, clockOutTime, onViewPhoto, locationCode, onToggle, variant = 'floating' }: QuickActionClockProps) {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
 
@@ -57,21 +59,20 @@ export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onTog
         return `${h}.${m}`;
     };
 
-    const getTargetTime = (start: Date) => {
-        const target = new Date(start.getTime());
-        const day = start.getDay();
-        if (day === 6) target.setHours(target.getHours() + 5);
-        else target.setHours(target.getHours() + 8);
-        return target;
-    };
-
     const handleToggle = () => {
         Haptics.impactAsync(isClockedIn ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Medium);
         onToggle();
     };
 
     const startedAt = parsedClockIn ? formatTimeSimple(parsedClockIn) : '--.--';
-    const targetAt = parsedClockIn ? formatTimeSimple(getTargetTime(parsedClockIn)) : '--.--';
+    const actualOut = parseIsoDate(clockOutTime);
+    const displayedOut = actualOut ?? (isClockedIn && parsedClockIn
+        ? new Date(parsedClockIn.getTime() + 9 * 60 * 60 * 1000)
+        : null);
+    const outAt = displayedOut ? formatTimeSimple(displayedOut) : '--.--';
+    const displayElapsed = actualOut && clockInTimestamp !== null
+        ? Math.max(0, Math.floor((actualOut.getTime() - clockInTimestamp) / 1000))
+        : elapsed;
 
     const isAndroid = Platform.OS === 'android';
     const isWeb = Platform.OS === 'web';
@@ -92,7 +93,7 @@ export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onTog
                     {/* Top Row: Timer + Location Tag (conditional) */}
                     <View style={styles.topRow}>
                         <Text style={[styles.mainTimer, { color: Colors[resolvedTheme].text }, variant === 'card' && { fontSize: 22 }]}> 
-                            {formatElapsed(elapsed)}
+                            {formatElapsed(displayElapsed)}
                         </Text>
 
                         {isClockedIn && locationCode && (
@@ -107,29 +108,26 @@ export function QuickActionClock({ isClockedIn, clockInTime, locationCode, onTog
 
                     {/* Bottom Row: Start & Target */}
                     <View style={styles.timeRow}>
-                        <View style={styles.timeItem}>
-                            {isWeb || isAndroid ? (
-                                <Text style={[styles.inOutLabel, { color: isDark ? '#9CA3AF' : '#64748B' }]}>IN</Text>
-                            ) : (
-                                <PlatformIcon name="arrow.up.forward" size={10} tintColor={Colors[resolvedTheme].text} />
-                            )}
-                            <Text style={[styles.timeLabel, { color: Colors[resolvedTheme].text }]}>
-                                <Text style={styles.timeValue}>{startedAt}</Text>
-                            </Text>
-                        </View>
-
-                        <View style={[styles.separator, { backgroundColor: Colors[resolvedTheme].icon + '30' }]} />
-
-                        <View style={styles.timeItem}>
-                            {isWeb || isAndroid ? (
-                                <Text style={[styles.inOutLabel, { color: isDark ? '#9CA3AF' : '#64748B' }]}>OUT</Text>
-                            ) : (
-                                <PlatformIcon name="arrow.down.forward" size={10} tintColor={Colors[resolvedTheme].text} />
-                            )}
-                            <Text style={[styles.timeLabel, { color: Colors[resolvedTheme].text }]}>
-                                <Text style={styles.timeValue}>{targetAt}</Text>
-                            </Text>
-                        </View>
+                        {(['IN', 'OUT'] as const).map(type => {
+                            const canView = Boolean(onViewPhoto && (type === 'IN' ? parsedClockIn : actualOut));
+                            const label = type === 'IN' ? 'IN' : actualOut || !isClockedIn ? 'OUT' : 'TARGET';
+                            return (
+                                <Pressable
+                                    key={type}
+                                    style={styles.timeItem}
+                                    disabled={!canView}
+                                    accessibilityRole={canView ? 'button' : undefined}
+                                    accessibilityLabel={canView ? `View Clock ${type} photo` : undefined}
+                                    onPress={() => onViewPhoto?.(type)}
+                                >
+                                    <Text style={[styles.inOutLabel, { color: Colors[resolvedTheme].icon }]}>{label}</Text>
+                                    <Text style={[styles.timeLabel, styles.timeValue, { color: Colors[resolvedTheme].text }]}>
+                                        {type === 'IN' ? startedAt : outAt}
+                                    </Text>
+                                    {canView && <PlatformIcon name="camera" size={12} tintColor={Colors[resolvedTheme].icon} />}
+                                </Pressable>
+                            );
+                        })}
                     </View>
                 </View>
             </View>

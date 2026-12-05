@@ -1,5 +1,9 @@
+import { CrewListLoading } from '@/components/crew/CrewListLoading';
+import ContextMenu from '@/components/ui/PlatformContextMenu';
+import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
+    Alert,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -12,11 +16,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { DailyLog, CrewMember, Project, AttendanceStatus, CrewRole, CREW_ROLE_LABELS, Assignment, matchProjectCode } from './mockData';
+import { DailyLog, CrewMember, Project, AttendanceStatus, CrewRole, CREW_ROLE_LABELS, Assignment, formatCrewProjectCode, matchProjectCode } from './mockData';
 import { SwiftUICrewHoursSheet } from './SwiftUICrewHoursSheet';
 import { GlassView } from '@/components/ui/GlassView';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
+import { addDays, eachDayOfInterval, format, parseISO, startOfWeek } from 'date-fns';
 import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
 
 // Timezone-safe holiday check
@@ -71,11 +76,13 @@ if (Platform.OS === 'ios') {
 }
 
 interface CrewDailyLogTabProps {
+    showTable?: boolean;
+    isLoading?: boolean;
     dailyLogs: DailyLog[];
     crewMembers: CrewMember[];
     projects: Project[];
     assignments?: Assignment[];
-    onSaveLogs: (updatedLogs: DailyLog[]) => void;
+    onSaveLogs: (updatedLogs: DailyLog[]) => void | Promise<void>;
     showFilters?: boolean;
     onUnsavedChangesChange?: (hasChanges: boolean, count: number, saveFn: () => void) => void;
     onExportRegister?: (exportFn: () => void) => void;
@@ -83,6 +90,8 @@ interface CrewDailyLogTabProps {
 }
 
 export function CrewDailyLogTab({
+    showTable = false,
+    isLoading,
     dailyLogs,
     crewMembers,
     projects,
@@ -96,6 +105,7 @@ export function CrewDailyLogTab({
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const textColor = Colors[resolvedTheme].text;
+    const cardBg = isDark ? '#1C1C1E' : '#FFF';
     const subtextColor = isDark ? '#A1A1A6' : '#8E8E93';
 
     // Local Helper Component for Prominent Glass Buttons (utilizes native SwiftUI on iOS, fallback to styled Touchable on Android)
@@ -142,10 +152,20 @@ export function CrewDailyLogTab({
 
     // Filters
     const [selectedProjectCode, setSelectedProjectCode] = useState('');
-    const [selectedDate, setSelectedDate] = useState('');
+    const [selectedDate, setSelectedDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+    const activeDate = parseISO(selectedDate);
+    const weekStart = startOfWeek(activeDate, { weekStartsOn: 0 });
+    const weekEnd = addDays(weekStart, 6);
+    const weekDays = eachDayOfInterval({ start: weekStart, end: weekEnd });
+    const weekLabel = weekStart.getMonth() === weekEnd.getMonth()
+        ? `${format(weekStart, 'd')} – ${format(weekEnd, 'd MMM yyyy')}`
+        : `${format(weekStart, weekStart.getFullYear() === weekEnd.getFullYear() ? 'd MMM' : 'd MMM yyyy')} – ${format(weekEnd, 'd MMM yyyy')}`;
     const [showProjectPicker, setShowProjectPicker] = useState(false);
     const [search, setSearch] = useState('');
     const [showSearch, setShowSearch] = useState(false);
+    const [showAttendanceDetails, setShowAttendanceDetails] = useState(false);
+    const [toolbarWidth, setToolbarWidth] = useState(0);
+    const compactToolbar = toolbarWidth < 460;
     const [selectedStatusFilter, setSelectedStatusFilter] = useState<'ALL' | AttendanceStatus>('ALL');
     const [localShowFilters, setLocalShowFilters] = useState(false);
     const showFilters = showFiltersProp || localShowFilters;
@@ -173,15 +193,6 @@ export function CrewDailyLogTab({
     const [selectedCrewRole, setSelectedCrewRole] = useState('');
 
     // Initialize defaults
-    useEffect(() => {
-        if (projects.length > 0 && !selectedProjectCode) {
-            setSelectedProjectCode(projects[0].code);
-        }
-        if (!selectedDate) {
-            setSelectedDate(new Date().toISOString().split('T')[0]);
-        }
-    }, [projects, selectedProjectCode, selectedDate]);
-
     // Load / calculate logs for selected project & date
     useEffect(() => {
         if (!selectedProjectCode || !selectedDate) return;
@@ -241,35 +252,43 @@ export function CrewDailyLogTab({
 
     // Current selected project object
     const currentProject = useMemo(() => {
-        return projects.find(p => p.code === selectedProjectCode) || projects[0];
+        return projects.find(p => p.code === selectedProjectCode);
     }, [projects, selectedProjectCode]);
 
-    // Count unsaved changes
-    const unsavedCount = useMemo(() => {
-        if (!hasUnsavedChanges) return 0;
+    const changedLogs = useMemo(() => {
+        if (!hasUnsavedChanges) return [];
         return Object.values(localLogs).filter(log => {
-            // Unsaved means status or hours differ from source of truth dailyLogs
-            const original = dailyLogs.find(d => d.crewId === log.crewId && d.date === log.date && d.projectCode === log.projectCode);
-            if (!original) return log.status !== '';
+            if (!log.status) return false;
+            const original = dailyLogs.find(d => d.crewId === log.crewId && d.date === log.date && matchProjectCode(d.projectCode, log.projectCode));
+            if (!original) return true;
             return log.status !== original.status ||
                 log.regularHours !== original.regularHours ||
                 log.ot1Hours !== original.ot1Hours ||
                 log.ot2Hours !== original.ot2Hours ||
                 log.ot3Hours !== original.ot3Hours;
-        }).length;
+        });
     }, [localLogs, dailyLogs, hasUnsavedChanges]);
+    const unsavedCount = changedLogs.length;
 
-    // Date Navigation
-    const handlePrevDay = () => {
-        const d = new Date(selectedDate);
-        d.setDate(d.getDate() - 1);
-        setSelectedDate(d.toISOString().split('T')[0]);
+    const changeDate = (date: string) => {
+        if (date === selectedDate) return;
+        if (unsavedCount > 0) {
+            const message = 'Discard unsaved daily logs and change date?';
+            if (Platform.OS === 'web') {
+                if (!window.confirm(message)) return;
+            } else {
+                Alert.alert('Unsaved Changes', message, [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Discard', style: 'destructive', onPress: () => setSelectedDate(date) },
+                ]);
+                return;
+            }
+        }
+        setSelectedDate(date);
     };
 
-    const handleNextDay = () => {
-        const d = new Date(selectedDate);
-        d.setDate(d.getDate() + 1);
-        setSelectedDate(d.toISOString().split('T')[0]);
+    const moveSelectedDate = (offset: number) => {
+        changeDate(format(addDays(activeDate, offset), 'yyyy-MM-dd'));
     };
 
     // Update individual log
@@ -289,7 +308,11 @@ export function CrewDailyLogTab({
     const handleStatusSelect = (crewId: string, status: AttendanceStatus) => {
         const currentStatus = localLogs[crewId]?.status;
         if (currentStatus === status) {
-            // Unselect/deselect to cancel
+            const original = dailyLogs.find(log => log.crewId === crewId && log.date === selectedDate && matchProjectCode(log.projectCode, selectedProjectCode));
+            if (original) {
+                updateLogField(crewId, original);
+                return;
+            }
             updateLogField(crewId, {
                 status: '',
                 regularHours: 8,
@@ -322,6 +345,7 @@ export function CrewDailyLogTab({
     };
 
     const projectCrewList = useMemo(() => {
+        if (!selectedProjectCode) return [];
         return crewMembers.filter(member => {
             if (member.status !== 'ACTIVE') return false;
             
@@ -661,26 +685,52 @@ export function CrewDailyLogTab({
         setHasUnsavedChanges(true);
     };
 
-    const handleSave = () => {
-        const logsToSave = Object.values(localLogs);
-        onSaveLogs(logsToSave);
-        setHasUnsavedChanges(false);
-        alert('Daily logs saved successfully!');
+    const handleSave = async () => {
+        if (!changedLogs.length) return;
+        try {
+            await onSaveLogs(changedLogs);
+            setHasUnsavedChanges(false);
+            alert('Daily logs saved successfully!');
+        } catch {
+            if (Platform.OS === 'web') {
+                alert('Gagal menyimpan daily logs');
+            } else {
+                Alert.alert('Error', 'Gagal menyimpan daily logs');
+            }
+        }
     };
 
     useEffect(() => {
         if (onUnsavedChangesChange) {
-            onUnsavedChangesChange(hasUnsavedChanges, unsavedCount, handleSave);
+            onUnsavedChangesChange(unsavedCount > 0, unsavedCount, handleSave);
         }
-    }, [hasUnsavedChanges, unsavedCount, localLogs, onUnsavedChangesChange]);
+    }, [unsavedCount, changedLogs, onUnsavedChangesChange]);
 
     const handleExport = () => {
         alert('Exporting daily logs report...');
     };
 
+    const getOvertimeHours = (crewId: string) => {
+        const log = localLogs[crewId];
+        return log ? log.ot1Hours + log.ot2Hours + log.ot3Hours : 0;
+    };
+
+    const openHoursEditor = (member: CrewMember) => {
+        const log = localLogs[member.id];
+        if (!log) return;
+        setSelectedLogForHours(log);
+        setSelectedCrewName(member.name);
+        setSelectedCrewRole(member.role);
+        setHoursModalVisible(true);
+    };
+
     const handleHoursModalSave = (regularHours: number, ot1: number, ot2: number, ot3: number) => {
         if (selectedLogForHours) {
+            const status = regularHours === 0
+                ? (selectedLogForHours.status === 'CUTI' ? 'CUTI' : 'ABSENT')
+                : regularHours === 4 ? 'HALF_DAY' : 'PRESENT';
             updateLogField(selectedLogForHours.crewId, {
+                status,
                 regularHours,
                 ot1Hours: ot1,
                 ot2Hours: ot2,
@@ -690,31 +740,28 @@ export function CrewDailyLogTab({
         setHoursModalVisible(false);
     };
 
-    // Date formatting helper
-    const formatDateForNavigator = (dateStr: string) => {
-        if (!dateStr) return '';
-        // Try parsing YYYY-MM-DD
-        const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (match) {
-            const year = parseInt(match[1], 10);
-            const monthIdx = parseInt(match[2], 10) - 1;
-            const day = parseInt(match[3], 10);
-            const date = new Date(year, monthIdx, day);
-            const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-            if (monthIdx >= 0 && monthIdx < 12) {
-                return `${days[date.getDay()]} ${day} ${months[monthIdx]}`;
-            }
-        }
-        
-        const date = new Date(dateStr);
-        if (isNaN(date.getTime())) return dateStr;
-        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        return `${days[date.getDay()]} ${date.getDate()} ${months[date.getMonth()]}`;
-    };
+    const attendanceOptions = [
+        { status: 'PRESENT', title: 'Present' },
+        { status: 'HALF_DAY', title: 'Half Day' },
+        { status: 'ABSENT', title: 'Absent' },
+        { status: 'CUTI', title: 'On Leave' },
+    ] as const;
 
-    const cardBg = isDark ? '#1C1C1E' : '#FFF';
+    const getAttendanceLabel = (member: CrewMember) =>
+        attendanceOptions.find(option => option.status === localLogs[member.id]?.status)?.title;
+
+    const renderHoursCell = (member: CrewMember, hours: number, label: string) => (
+        <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${label} for ${member.name}`}
+            onPress={() => openHoursEditor(member)}
+            style={[s.tableEditButton, { backgroundColor: cardBg }]}
+        >
+            <Text style={{ color: textColor }}>{hours} h</Text>
+            <Ionicons name="pencil-outline" size={12} color={subtextColor} />
+        </TouchableOpacity>
+    );
+
     const cardBorder = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)';
     const searchBg = isDark ? '#1C1C1E' : '#FFF';
     const searchBorder = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)';
@@ -729,120 +776,172 @@ export function CrewDailyLogTab({
 
     return (
         <View style={s.container}>
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -20, marginBottom: 12 }}
-                contentContainerStyle={s.metricsScroll}
-            >
-                {/* Card 1: Total Crew */}
-                <View style={[s.metricCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: 'transparent', borderWidth: 0 }]}>
-                    <View style={s.metricHeader}>
-                        <View style={[s.metricIconContainer, { backgroundColor: 'rgba(175,82,222,0.1)' }]}>
-                            <Ionicons name="construct" size={18} color="#AF52DE" />
-                        </View>
-                        <Text style={[s.metricValue, { color: textColor }]}>{metrics.total}</Text>
-                    </View>
-                    <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>Total Crew</Text>
+            <View style={[s.weekCalendar, { backgroundColor: cardBg, borderColor: searchBorder }]}>
+                <View style={s.weekHeader}>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Previous week"
+                        onPress={() => moveSelectedDate(-7)}
+                        style={s.weekArrow}
+                    >
+                        <Ionicons name="chevron-back" size={15} color={textColor} />
+                    </TouchableOpacity>
+                    <Text style={[s.weekLabel, { color: textColor }]}>{weekLabel}</Text>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Next week"
+                        onPress={() => moveSelectedDate(7)}
+                        style={s.weekArrow}
+                    >
+                        <Ionicons name="chevron-forward" size={15} color={textColor} />
+                    </TouchableOpacity>
                 </View>
-
-                {/* Card 2: Present */}
-                <View style={[s.metricCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: 'transparent', borderWidth: 0 }]}>
-                    <View style={s.metricHeader}>
-                        <View style={[s.metricIconContainer, { backgroundColor: 'rgba(52,199,89,0.1)' }]}>
-                            <Ionicons name="checkmark-circle-outline" size={18} color="#34C759" />
-                        </View>
-                        <Text style={[s.metricValue, { color: textColor }]}>{metrics.present}</Text>
-                    </View>
-                    <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>Present</Text>
+                <View style={s.weekDays}>
+                    {weekDays.map(day => {
+                        const date = format(day, 'yyyy-MM-dd');
+                        const selected = date === selectedDate;
+                        const tint = isDark ? '#66B0FF' : '#0066CC';
+                        return (
+                            <TouchableOpacity
+                                key={date}
+                                accessibilityRole="button"
+                                accessibilityLabel={format(day, 'EEEE, d MMMM yyyy')}
+                                accessibilityState={{ selected }}
+                                onPress={() => changeDate(date)}
+                                style={[s.weekDay, selected && { backgroundColor: glassBlueBg }]}
+                            >
+                                <Text style={[s.weekDayName, { color: selected ? tint : subtextColor }]}>{format(day, 'EEE')}</Text>
+                                <Text style={[s.weekDayNumber, { color: selected ? tint : textColor }]}>{format(day, 'd')}</Text>
+                            </TouchableOpacity>
+                        );
+                    })}
                 </View>
+            </View>
 
-                {/* Card 3: Half Day */}
-                <View style={[s.metricCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: 'transparent', borderWidth: 0 }]}>
-                    <View style={s.metricHeader}>
-                        <View style={[s.metricIconContainer, { backgroundColor: 'rgba(255,149,0,0.1)' }]}>
-                            <Ionicons name="time-outline" size={18} color="#FF9500" />
-                        </View>
-                        <Text style={[s.metricValue, { color: textColor }]}>{metrics.halfDay}</Text>
-                    </View>
-                    <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>Half Day</Text>
-                </View>
-
-                {/* Card 4: Absent */}
-                <View style={[s.metricCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: 'transparent', borderWidth: 0 }]}>
-                    <View style={s.metricHeader}>
-                        <View style={[s.metricIconContainer, { backgroundColor: 'rgba(255,59,48,0.1)' }]}>
-                            <Ionicons name="close-circle-outline" size={18} color="#FF3B30" />
-                        </View>
-                        <Text style={[s.metricValue, { color: textColor }]}>{metrics.absent}</Text>
-                    </View>
-                    <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>Absent</Text>
-                </View>
-
-                {/* Card 5: Leave/Cuti */}
-                <View style={[s.metricCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: 'transparent', borderWidth: 0 }]}>
-                    <View style={s.metricHeader}>
-                        <View style={[s.metricIconContainer, { backgroundColor: 'rgba(175,82,222,0.1)' }]}>
-                            <Ionicons name="calendar-outline" size={18} color="#AF52DE" />
-                        </View>
-                        <Text style={[s.metricValue, { color: textColor }]}>{metrics.cuti}</Text>
-                    </View>
-                    <Text style={[s.metricTitle, { color: textColor }]} numberOfLines={1}>On Leave</Text>
-                </View>
-            </ScrollView>
-
-            {/* Unified Control Row: side-by-side Project Picker, Date Navigator, and Search Toggle */}
-            <View style={s.unifiedControlRow}>
-                {/* Project Selection Dropdown */}
+            <View style={s.unifiedControlRow} onLayout={({ nativeEvent }) => setToolbarWidth(nativeEvent.layout.width)}>
                 <TouchableOpacity
-                    style={[s.projectDropdownSide, { backgroundColor: cardBg, borderColor: searchBorder }]}
+                    style={[s.projectDropdownSide, !selectedProjectCode && s.projectDropdownPlaceholder, compactToolbar && !!selectedProjectCode && s.compactProject, { backgroundColor: cardBg, borderColor: searchBorder }]}
                     onPress={() => setShowProjectPicker(true)}
                     activeOpacity={0.7}
                 >
                     <Text style={[s.projectDropdownText, { color: textColor }]} numberOfLines={1}>
-                        {currentProject ? (currentProject.code.split('-')[1] || currentProject.code) : 'Select Project'}
+                        {currentProject ? (formatCrewProjectCode(currentProject.code)) : 'Select Project'}
                     </Text>
                     <Ionicons name="chevron-down" size={12} color={subtextColor} />
                 </TouchableOpacity>
-
-                {/* Date Navigator */}
-                <View style={[s.dateNavigatorPillSide, { backgroundColor: cardBg, borderColor: searchBorder }]}>
-                    <TouchableOpacity onPress={handlePrevDay} style={s.navArrow} hitSlop={10}>
-                        <Ionicons name="chevron-back" size={12} color={textColor} />
-                    </TouchableOpacity>
-                    <Text style={[s.dateTextCompact, { color: textColor }]} numberOfLines={1}>
-                        {formatDateForNavigator(selectedDate)}
-                    </Text>
-                    <TouchableOpacity onPress={handleNextDay} style={s.navArrow} hitSlop={10}>
-                        <Ionicons name="chevron-forward" size={12} color={textColor} />
-                    </TouchableOpacity>
-                </View>
-
-                {/* Search Toggle Button */}
-                <TouchableOpacity
-                    style={[
-                        s.searchIconBtn,
-                        {
-                            backgroundColor: showSearch ? (isDark ? 'rgba(175,82,222,0.15)' : 'rgba(175,82,222,0.1)') : cardBg,
-                            borderColor: showSearch ? '#AF52DE' : searchBorder,
-                        }
-                    ]}
-                    onPress={() => {
-                        setShowSearch(prev => !prev);
-                        if (showSearch) setSearch('');
-                    }}
-                    activeOpacity={0.8}
-                >
-                    <Ionicons
-                        name={showSearch ? 'close' : 'search-outline'}
-                        size={16}
-                        color={showSearch ? '#AF52DE' : textColor}
-                    />
-                </TouchableOpacity>
+                {selectedProjectCode && (
+                    <View style={s.summaryAnchor}>
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={`${metrics.present} of ${metrics.total} present, attendance details`}
+                            accessibilityState={{ expanded: showAttendanceDetails }}
+                            onPress={() => setShowAttendanceDetails(current => !current)}
+                            style={[s.summaryToggle, { backgroundColor: cardBg, borderColor: searchBorder }]}
+                        >
+                            <Text style={[s.summaryValue, { color: textColor }]}>
+                                <Text style={{ color: isDark ? '#30D158' : '#21833F' }}>{metrics.present}</Text>/{metrics.total}
+                            </Text>
+                            {!compactToolbar && <Text style={[s.summaryLabel, { color: subtextColor }]}>Present</Text>}
+                            <Ionicons name={showAttendanceDetails ? 'information-circle' : 'information-circle-outline'} size={14} color={subtextColor} />
+                        </TouchableOpacity>
+                        {showAttendanceDetails && (
+                            <View style={[s.summaryDetails, { backgroundColor: cardBg, borderColor: searchBorder }]}>
+                                {[
+                                    ['Present', metrics.present],
+                                    ['Half Day', metrics.halfDay],
+                                    ['Absent', metrics.absent],
+                                    ['On Leave', metrics.cuti],
+                                ].map(([label, count]) => (
+                                    <View key={label} style={s.summaryDetailRow}>
+                                        <Text style={{ color: subtextColor }}>{label}</Text>
+                                        <Text style={{ color: textColor, fontWeight: '700' }}>{count}</Text>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+                    </View>
+                )}
+                {!isLoading && projectCrewList.length > 0 && (
+                    <View style={s.listHeaderActions}>
+                        {!isSelectionMode ? (
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel="Select Crew"
+                                disabled={!filteredCrewList.length}
+                                onPress={() => setIsSelectionMode(true)}
+                                activeOpacity={0.7}
+                                style={[s.glassProminentBtn, s.toolbarAction, compactToolbar && s.compactToolbarAction, { backgroundColor: glassBlueBg, borderColor: glassBlueBorder }]}
+                            >
+                                {compactToolbar ? (
+                                    <Ionicons name="checkbox-outline" size={17} color={glassBlueText} />
+                                ) : (
+                                    <Text style={[s.glassProminentText, { color: glassBlueText }]}>Select Crew</Text>
+                                )}
+                            </TouchableOpacity>
+                        ) : (
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                <TouchableOpacity
+                                    disabled={!filteredCrewList.length}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={selectedCrewIds.length === filteredCrewList.length ? 'Deselect All' : 'Select All'}
+                                    onPress={toggleSelectAll}
+                                    activeOpacity={0.7}
+                                    style={[s.glassProminentBtn, s.toolbarAction, compactToolbar && s.compactToolbarAction, { backgroundColor: glassBlueBg, borderColor: glassBlueBorder }]}
+                                >
+                                    {compactToolbar ? (
+                                        <Ionicons name={selectedCrewIds.length === filteredCrewList.length ? 'remove-circle-outline' : 'checkmark-done'} size={17} color={glassBlueText} />
+                                    ) : (
+                                        <Text style={[s.glassProminentText, { color: glassBlueText }]}>
+                                            {selectedCrewIds.length === filteredCrewList.length ? 'Deselect All' : 'Select All'}
+                                        </Text>
+                                    )}
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Cancel selection"
+                                    onPress={() => {
+                                        setSelectedCrewIds([]);
+                                        setIsSelectionMode(false);
+                                    }}
+                                    activeOpacity={0.7}
+                                    style={[s.glassProminentBtn, s.toolbarAction, compactToolbar && s.compactToolbarAction, { backgroundColor: glassGreyBg, borderColor: glassGreyBorder }]}
+                                >
+                                    {compactToolbar ? (
+                                        <Ionicons name="close" size={17} color={glassGreyText} />
+                                    ) : (
+                                        <Text style={[s.glassProminentText, { color: glassGreyText }]}>Cancel</Text>
+                                    )}
+                                </TouchableOpacity>
+                            </View>
+                        )}
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={showSearch ? 'Close crew search' : 'Search crew'}
+                            accessibilityState={{ expanded: showSearch }}
+                            style={[
+                                s.searchIconBtn,
+                                {
+                                    backgroundColor: showSearch ? (isDark ? 'rgba(175,82,222,0.15)' : 'rgba(175,82,222,0.1)') : cardBg,
+                                    borderColor: showSearch ? '#AF52DE' : searchBorder,
+                                }
+                            ]}
+                            onPress={() => {
+                                setShowSearch(prev => !prev);
+                                if (showSearch) setSearch('');
+                            }}
+                            activeOpacity={0.8}
+                        >
+                            <Ionicons
+                                name={showSearch ? 'close' : 'search-outline'}
+                                size={16}
+                                color={showSearch ? '#AF52DE' : textColor}
+                            />
+                        </TouchableOpacity>
+                    </View>
+                )}
             </View>
 
-            {/* Collapsible search bar */}
-            {showSearch && (
+            {projectCrewList.length > 0 && showSearch && (
                 <View style={[s.searchBarRow, { backgroundColor: cardBg, borderColor: searchBorder }]}>
                     <Ionicons name="search-outline" size={15} color={subtextColor} style={{ marginRight: 8 }} />
                     <TextInput
@@ -868,7 +967,7 @@ export function CrewDailyLogTab({
                 <View style={s.holidayBanner}>
                     <Ionicons name="sunny" size={16} color="#FF9500" />
                     <Text style={s.holidayBannerText}>
-                        Today is a {getHolidayName(selectedDate) || 'Holiday (Hari Libur/Minggu)'}
+                        {getHolidayName(selectedDate) || 'Holiday'}
                     </Text>
                 </View>
             )}
@@ -919,50 +1018,8 @@ export function CrewDailyLogTab({
                 </View>
             )}
 
-            {filteredCrewList.length > 0 ? (
+            {isLoading ? <CrewListLoading /> : filteredCrewList.length > 0 ? (
                 <>
-                    {/* Redesigned List Section Header with Inline Select All Button */}
-                    <View style={s.listHeaderRow}>
-                        <Text style={[s.listSectionTitle, { color: subtextColor }]}>
-                            {search ? 'Search Results' : 'Assigned Crew'} ({filteredCrewList.length})
-                        </Text>
-                        {!isSelectionMode ? (
-                            <TouchableOpacity
-                                onPress={() => setIsSelectionMode(true)}
-                                activeOpacity={0.7}
-                                style={[s.glassProminentBtn, { backgroundColor: glassBlueBg, borderColor: glassBlueBorder }]}
-                            >
-                                <Text style={[s.glassProminentText, { color: glassBlueText }]}>
-                                    Select Crew
-                                </Text>
-                            </TouchableOpacity>
-                        ) : (
-                            <View style={{ flexDirection: 'row', gap: 8 }}>
-                                <TouchableOpacity
-                                    onPress={toggleSelectAll}
-                                    activeOpacity={0.7}
-                                    style={[s.glassProminentBtn, { backgroundColor: glassBlueBg, borderColor: glassBlueBorder }]}
-                                >
-                                    <Text style={[s.glassProminentText, { color: glassBlueText }]}>
-                                        {selectedCrewIds.length === filteredCrewList.length ? 'Deselect All' : 'Select All'}
-                                    </Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={() => {
-                                        setSelectedCrewIds([]);
-                                        setIsSelectionMode(false);
-                                    }}
-                                    activeOpacity={0.7}
-                                    style={[s.glassProminentBtn, { backgroundColor: glassGreyBg, borderColor: glassGreyBorder }]}
-                                >
-                                    <Text style={[s.glassProminentText, { color: glassGreyText }]}>
-                                        Cancel
-                                    </Text>
-                                </TouchableOpacity>
-                            </View>
-                        )}
-                    </View>
-
                     {/* Inline Collapsible Bulk Action Control Panel */}
                     {selectedCrewIds.length > 0 && (
                         <View style={[s.bulkControlPanel, { backgroundColor: cardBg, borderColor: cardBorder }]}>
@@ -1034,8 +1091,58 @@ export function CrewDailyLogTab({
                         </View>
                     )}
 
-                    {/* Logs Scroll List */}
-                    <View style={s.list}>
+                    {showTable && !isSelectionMode && (
+                        <DesktopRecordTable
+                            isDark={isDark}
+                            records={filteredCrewList}
+                            columns={[
+                                { label: 'Name', minWidth: 150, value: member => member.name },
+                                { label: 'Role', minWidth: 115, value: member => CREW_ROLE_LABELS[member.role as CrewRole] || member.role },
+                                {
+                                    label: 'Status',
+                                    minWidth: 125,
+                                    value: getAttendanceLabel,
+                                    renderCell: member => (
+                                        <ContextMenu
+                                            title={`Set attendance for ${member.name}`}
+                                            dropdownMenuMode
+                                            actions={attendanceOptions.map(option => ({
+                                                title: option.title,
+                                                selected: localLogs[member.id]?.status === option.status,
+                                            }))}
+                                            onPress={({ nativeEvent }) => {
+                                                const option = attendanceOptions[nativeEvent.index];
+                                                if (option && option.status !== localLogs[member.id]?.status) {
+                                                    handleStatusSelect(member.id, option.status);
+                                                }
+                                            }}
+                                        >
+                                            <View style={[s.tableEditButton, { backgroundColor: cardBg }]}>
+                                                <Text style={{ color: textColor }}>{getAttendanceLabel(member) ?? 'Set status'}</Text>
+                                                <Ionicons name="chevron-down" size={12} color={subtextColor} />
+                                            </View>
+                                        </ContextMenu>
+                                    ),
+                                },
+                                {
+                                    label: 'Regular Hours',
+                                    minWidth: 120,
+                                    value: member => String(localLogs[member.id]?.regularHours ?? 8),
+                                    sortValue: member => localLogs[member.id]?.regularHours ?? 8,
+                                    renderCell: member => renderHoursCell(member, localLogs[member.id]?.regularHours ?? 8, 'regular hours'),
+                                },
+                                {
+                                    label: 'Overtime Hours',
+                                    minWidth: 130,
+                                    value: member => String(getOvertimeHours(member.id)),
+                                    sortValue: member => getOvertimeHours(member.id),
+                                    renderCell: member => renderHoursCell(member, getOvertimeHours(member.id), 'overtime hours'),
+                                },
+                            ]}
+                        />
+                    )}
+
+                    {(!showTable || isSelectionMode) && <View style={s.list}>
                         {filteredCrewList.map(member => {
                             const isSelected = selectedCrewIds.includes(member.id);
                             const log = localLogs[member.id] || {
@@ -1174,12 +1281,7 @@ export function CrewDailyLogTab({
                                                         borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,122,255,0.1)'
                                                     }
                                                 ]}
-                                                onPress={() => {
-                                                    setSelectedLogForHours(log as DailyLog);
-                                                    setSelectedCrewName(member.name);
-                                                    setSelectedCrewRole(member.role);
-                                                    setHoursModalVisible(true);
-                                                }}
+                                                onPress={() => openHoursEditor(member)}
                                                 activeOpacity={0.7}
                                             >
                                                 <Text style={[s.hoursBadgeTextVal, { color: Colors[resolvedTheme].tint }]}>
@@ -1192,13 +1294,13 @@ export function CrewDailyLogTab({
                                 </View>
                             );
                         })}
-                    </View>
+                    </View>}
                 </>
             ) : (
                 <View style={s.emptyState}>
                     <Ionicons name="construct-outline" size={48} color={subtextColor} />
                     <Text style={[s.emptyText, { color: subtextColor }]}>
-                        No active crew members found.
+                        {selectedProjectCode ? 'No active crew members found.' : 'Select a project to view and edit daily logs.'}
                     </Text>
                 </View>
             )}
@@ -1215,7 +1317,7 @@ export function CrewDailyLogTab({
             />
 
             {/* Fallback Local Floating Save Changes Bar (only if not handled by parent) */}
-            {!onUnsavedChangesChange && hasUnsavedChanges && (
+            {!onUnsavedChangesChange && unsavedCount > 0 && (
                 <View style={s.floatingSaveContainer}>
                     <GlassView intensity={60} style={[s.floatingSaveGlass, { borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
                         <View style={s.floatingSaveContent}>
@@ -1273,52 +1375,16 @@ export function CrewDailyLogTab({
 }
 
 const s = StyleSheet.create({
+    tableEditButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        borderRadius: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+    },
     container: {
         flex: 1,
-    },
-    metricsScroll: {
-        paddingHorizontal: 20,
-        paddingBottom: 0,
-        gap: 0,
-    },
-    metricCard: {
-        width: 150,
-        height: 110,
-        borderRadius: 24,
-        borderWidth: 0,
-        padding: 16,
-        marginRight: 12,
-        justifyContent: 'space-between',
-        ...Platform.select({
-            ios: {
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.02,
-                shadowRadius: 8,
-            },
-        }),
-    },
-    metricHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
-    metricIconContainer: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    metricValue: {
-        fontSize: 22,
-        fontWeight: '800',
-        letterSpacing: -0.5,
-    },
-    metricTitle: {
-        fontSize: 14,
-        fontWeight: '700',
-        lineHeight: 16,
     },
     metricSubtitle: {
         fontSize: 11,
@@ -1740,14 +1806,20 @@ const s = StyleSheet.create({
         fontSize: 13,
         fontWeight: '600',
     },
+    listHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 'auto' },
+    toolbarAction: { height: 38, borderRadius: 19, paddingVertical: 0 },
+    compactToolbarAction: { width: 38, paddingHorizontal: 0 },
     unifiedControlRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 16,
-        gap: 8,
+        zIndex: 1,
+        marginBottom: 12,
+        gap: 6,
     },
     projectDropdownSide: {
-        flex: 1.2,
+        flex: 1,
+        minWidth: 62,
+        maxWidth: 132,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -1756,16 +1828,36 @@ const s = StyleSheet.create({
         borderWidth: 1,
         paddingHorizontal: 12,
     },
-    dateNavigatorPillSide: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        height: 38,
-        borderRadius: 19,
+    projectDropdownPlaceholder: { minWidth: 130 },
+    compactProject: { maxWidth: 92, paddingHorizontal: 9 },
+    weekCalendar: { borderWidth: 1, borderRadius: 18, padding: 8, marginBottom: 16 },
+    weekHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+    weekArrow: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+    weekLabel: { flex: 1, textAlign: 'center', fontSize: 13, fontWeight: '700' },
+    weekDays: { flexDirection: 'row', justifyContent: 'space-around', gap: 3 },
+    summaryAnchor: { position: 'relative', zIndex: 1 },
+    summaryToggle: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 38, borderRadius: 19, borderWidth: 1, paddingHorizontal: 10 },
+    summaryLabel: { fontSize: 13, fontWeight: '600' },
+    summaryDetails: {
+        position: 'absolute',
+        top: 44,
+        left: 0,
+        width: 156,
+        gap: 8,
+        padding: 12,
         borderWidth: 1,
-        paddingHorizontal: 10,
+        borderRadius: 14,
+        shadowColor: '#000',
+        shadowOpacity: 0.16,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 6,
     },
+    summaryDetailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+    summaryValue: { fontSize: 18, lineHeight: 22, fontWeight: '800', fontVariant: ['tabular-nums'] },
+    weekDay: { flex: 1, maxWidth: 72, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+    weekDayName: { fontSize: 11, fontWeight: '600' },
+    weekDayNumber: { fontSize: 16, fontWeight: '700' },
     circleCheckbox: {
         width: 20,
         height: 20,
@@ -1884,11 +1976,6 @@ const s = StyleSheet.create({
         fontWeight: '700',
         paddingVertical: 0,
     },
-    dateTextCompact: {
-        fontSize: 13,
-        fontWeight: '600',
-        textAlign: 'center',
-    },
     holidayBanner: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1905,18 +1992,6 @@ const s = StyleSheet.create({
         fontSize: 13,
         fontWeight: '600',
         color: '#FF9500',
-    },
-    listHeaderRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 12,
-        paddingHorizontal: 4,
-    },
-    listSectionTitle: {
-        fontSize: 13,
-        fontWeight: '700',
-        letterSpacing: -0.1,
     },
     selectAllBtn: {
         paddingHorizontal: 8,

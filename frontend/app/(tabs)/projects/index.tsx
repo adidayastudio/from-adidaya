@@ -2,7 +2,7 @@ import { readProjectWorkspaceLocation, projectWorkspaceParams } from '@/lib/proj
 import { ProjectWorkspace } from '@/components/projects/ProjectWorkspace';
 import { compareProjectNumbers } from '@/lib/projectSorting';
 import ContextMenu from '@/components/ui/PlatformContextMenu';
-import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
+import { DESKTOP_LIST_PANE, DESKTOP_TABLE_PANE, DESKTOP_TABLE_DETAIL_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import { HeaderBlurBackground } from '@/components/ui/HeaderBlurBackground';
 import { getProjects, Project, updateProjectApi } from '@/lib/api/projects';
 import { GlassView } from '@/components/ui/GlassView';
@@ -16,6 +16,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useUserContext } from '@/context/UserProvider';
 import { useTenantContext } from '@/context/TenantContext';
 import { UnauthenticatedView } from '@/components/ui/UnauthenticatedView';
+import { DesktopRecordTable, TableViewToggle, tableToolbarSurface, useDesktopTableView } from '@/components/ui/DesktopRecordTable';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -119,15 +120,21 @@ export default function ProjectScreen() {
     const [activeSegment, setActiveSegment] = useState<string>('all');
     const [showInlineSearch, setShowInlineSearch] = useState(false);
     const [isSetupMode, setIsSetupMode] = useState(false);
+    const [preferProjectTable, toggleProjectView] = useDesktopTableView(isDesktopWeb);
     const [activeSetupModule, setActiveSetupModule] = useState<ProjectSetupModule>('general_settings');
     const setupGroups: ProjectSetupGroup[] = ['general', 'configuration', 'access', 'system'];
     const isFocused = useIsFocused();
     const [projects, setProjects] = useState<Project[]>([]);
     const [projectSort, setProjectSort] = useState<'number' | 'name' | 'activity'>('number');
     const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+    const selectProjectPreview = (project: Project) => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        setSelectedProject(current => current?.id === project.id ? null : project);
+    };
     const workspaceQuery=useLocalSearchParams<{project?:string;section?:string;focus?:string;register?:string}>();
     const requestedProjectId=readProjectWorkspaceLocation(workspaceQuery).projectId;
     const focusedProject=isAuthenticated?projects.find(project=>project.id===requestedProjectId)||null:null;
+    const showProjectTable = preferProjectTable && !isSetupMode && !focusedProject;
     const setFocusedProject=(project:Project|null)=>{if((project?.id||'')!==requestedProjectId)router.setParams(projectWorkspaceParams(project?.id));};
     const [projectsLoaded,setProjectsLoaded]=useState(false);
     const [activeProjectTab, setActiveProjectTab] = useState<string>('overview');
@@ -434,9 +441,10 @@ export default function ProjectScreen() {
                 <View style={styles.splitRoot}>
                     {/* Left Pane: Projects List / Setup Menu (flex: 1) OR Main Work Feed in Workspace Mode (flex: 2) */}
                     <Animated.View
-                        layout={Layout.springify().damping(28).stiffness(280)}
+                        layout={focusedProject ? Layout.springify().damping(28).stiffness(280) : undefined}
                         style={[
                             styles.splitLeftPane,
+                            showProjectTable && DESKTOP_TABLE_PANE,
                             focusedProject && activeProjectTab !== 'setup' && !projectDetailSetup && {
                                 width: undefined, minWidth: 0, maxWidth: undefined,
                                 flexBasis: 0, flexGrow: 1, flexShrink: 1, borderRightWidth: 0,
@@ -444,8 +452,8 @@ export default function ProjectScreen() {
                             {
                                 flex: (focusedProject && activeProjectTab !== 'setup' && !projectDetailSetup) ? 2 : 1,
                                 borderRightColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-                                ...(Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
-                            }
+                                ...(focusedProject && Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
+                            },
                         ]}
                     >
                         {(focusedProject && activeProjectTab !== 'setup' && !projectDetailSetup) ? (
@@ -687,12 +695,18 @@ export default function ProjectScreen() {
                                         <Text style={[styles.splitListHeaderTitle, { color: textColor }]}>Projects</Text>
                                         {isAuthenticated && (
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                                <TableViewToggle
+                                                    alternateView="card"
+                                                    table={showProjectTable}
+                                                    isDark={isDark}
+                                                    onPress={toggleProjectView}
+                                                />
                                                 <TouchableOpacity
                                                     onPress={() => {
                                                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                                         setShowInlineSearch(prev => !prev);
                                                     }}
-                                                    style={[styles.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                                    style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
                                                 >
                                                     <Ionicons name="search-outline" size={16} color={textColor} />
                                                 </TouchableOpacity>
@@ -701,7 +715,7 @@ export default function ProjectScreen() {
                                                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                                         setIsSetupMode(true);
                                                     }}
-                                                    style={[styles.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                                    style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
                                                 >
                                                     <Ionicons name="settings-outline" size={16} color={textColor} />
                                                 </TouchableOpacity>
@@ -775,6 +789,31 @@ export default function ProjectScreen() {
                                                     : 'Create a new project to get started.'}
                                             </Text>
                                         </View>
+                                    ) : showProjectTable ? (
+                                        <DesktopRecordTable<Project>
+                                            records={filteredProjects}
+                                            isDark={isDark}
+                                            onSelect={selectProjectPreview}
+                                            columns={[
+                                                {
+                                                    label: 'Project',
+                                                    minWidth: 220,
+                                                    flex: 2,
+                                                    value: project => project.title,
+                                                    prefix: project => formatProjectBadge(project, numberingSettings),
+                                                },
+                                                { label: 'Location', minWidth: 140, value: project => project.location },
+                                                { label: 'Phase', minWidth: 120, value: project => project.phase },
+                                                {
+                                                    label: 'Progress',
+                                                    minWidth: 90,
+                                                    align: 'right',
+                                                    value: project => `${project.progress}%`,
+                                                    sortValue: project => project.progress,
+                                                    color: project => getProgressColor(project.progress),
+                                                },
+                                            ]}
+                                        />
                                     ) : (
                                         <View style={{ gap: 8 }}>
                                             {filteredProjects.map((project, index) => {
@@ -783,10 +822,8 @@ export default function ProjectScreen() {
                                                     <TouchableOpacity
                                                         key={project.id}
                                                         activeOpacity={0.7}
-                                                        onPress={() => {
-                                                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                            setSelectedProject(current => current?.id === project.id ? null : project);
-                                                        }}
+                                                        accessibilityRole="button"
+                                                        onPress={() => selectProjectPreview(project)}
                                                     >
                                                         <View
                                                             style={[
@@ -842,8 +879,8 @@ export default function ProjectScreen() {
                     </Animated.View>
 
                     {/* Right Pane: Inspector / Detail pane (flex: 1 in workspace mode, flex: 2 in preview mode / setup mode) */}
-                    <Animated.View
-                        layout={Layout.springify().damping(28).stiffness(280)}
+                    {(!showProjectTable || selectedProject) && <Animated.View
+                        layout={focusedProject ? Layout.springify().damping(28).stiffness(280) : undefined}
                         style={[
                             styles.splitRightPane,
                             {
@@ -851,8 +888,9 @@ export default function ProjectScreen() {
                                 backgroundColor: isDark ? '#000000' : '#F2F2F7',
                                 borderLeftWidth: StyleSheet.hairlineWidth,
                                 borderLeftColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-                                ...(Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
-                            }
+                                ...(focusedProject && Platform.OS === 'web' ? ({ transition: 'flex 0.32s cubic-bezier(0.16, 1, 0.3, 1)' } as any) : {}),
+                            },
+                            showProjectTable && DESKTOP_TABLE_DETAIL_PANE,
                         ]}
                     >
                         {(focusedProject && activeProjectTab !== 'setup' && !projectDetailSetup) ? (
@@ -955,7 +993,7 @@ export default function ProjectScreen() {
                                 />
                             </Animated.View>
                         ) : selectedProject ? (
-                            <Animated.View key={`preview-${selectedProject.id}`} entering={FadeInRight.duration(240)} style={{ flex: 1 }}>
+                            <Animated.View key={`preview-${selectedProject.id}`} entering={FadeIn.duration(120)} style={{ flex: 1 }}>
                                 <ProjectDetailContent
                                     projectId={selectedProject.id}
                                     initialProject={selectedProject}
@@ -992,7 +1030,7 @@ export default function ProjectScreen() {
                                 </Text>
                             </View>
                         )}
-                    </Animated.View>
+                    </Animated.View>}
                 </View>
             ) : (
                 <ScrollView

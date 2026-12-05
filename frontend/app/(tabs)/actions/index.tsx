@@ -1,4 +1,5 @@
-import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
+import { DesktopRecordTable, TableViewToggle, tableToolbarSurface, useDesktopTableView } from '@/components/ui/DesktopRecordTable';
+import { DESKTOP_LIST_PANE, DESKTOP_TABLE_PANE, DESKTOP_TABLE_DETAIL_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import { HeaderBlurBackground } from '@/components/ui/HeaderBlurBackground';
 import { FormaBlue } from '@/constants/theme';
 import { GlassView } from '@/components/ui/GlassView';
@@ -35,7 +36,9 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function ActionsScreen() {
     const { width } = useWindowDimensions();
+    const isIPad = Platform.OS === 'ios' && Platform.isPad;
     const isDesktopWeb = Platform.OS === 'web' && width >= 768;
+    const [showTable, toggleView] = useDesktopTableView(isDesktopWeb);
     const { searchQuery, setSearchQuery, setIsSearchVisible, isSearchVisible, setContextAction } = useSearch();
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
@@ -492,6 +495,7 @@ export default function ActionsScreen() {
         switch (s) {
             case 'urgent': return { color: isDark ? '#FF453A' : '#FF3B30', label: 'Urgent' };
             case 'pending': return { color: isDark ? '#0A84FF' : '#007AFF', label: 'Pending' };
+            case 'in_review': return { color: isDark ? '#0A84FF' : '#007AFF', label: 'In Review' };
             case 'completed': return { color: isDark ? '#32D74B' : '#34C759', label: 'Done' };
             case 'revision': return { color: isDark ? '#FF9F0A' : '#FF9500', label: 'Revision' };
             case 'rejected': return { color: isDark ? '#FF453A' : '#FF3B30', label: 'Rejected' };
@@ -537,12 +541,16 @@ export default function ActionsScreen() {
         }
     };
 
+    const isDeadlineOverdue = (action: Action) => {
+        if (!action.date || ['completed', 'revision', 'rejected'].includes(action.status)) return false;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        return new Date(`${action.date.slice(0, 10)}T00:00:00`).getTime() < today.getTime();
+    };
+
     const renderActionCard = ({ action, index, isSelected, onPressOverride }: { action: Action, index: number, isSelected?: boolean, onPressOverride?: () => void }) => {
         const statusStyle = getStatusStyles(action.status);
-        const now = new Date();
-        now.setHours(0, 0, 0, 0);
-        const today = now.toISOString().split('T')[0];
-        const isOverdue = action.date && action.date < today && !['completed', 'revision', 'rejected'].includes(action.status);
+        const isOverdue = isDeadlineOverdue(action);
 
         // Solid card with active selection highlight
         const cardBg = isSelected
@@ -652,11 +660,19 @@ export default function ActionsScreen() {
         );
     };
 
+    const usesSplitPane = isDesktopWeb || (isIPad && isAddModalVisible && isAuthenticated);
+    const handleActionCreated = (action: Action) => {
+        setActionsList(prev => [action, ...prev.filter(item => item.id !== action.id)]);
+        setIsAddModalVisible(false);
+        if (isDesktopWeb) setSelectedAction(action);
+        showToast('Action created');
+    };
+
     return (
         <>
             <Stack.Screen
                 options={{
-                    headerShown: Platform.OS !== 'web',
+                    headerShown: Platform.OS !== 'web' && !usesSplitPane,
                     title: 'Actions',
                     headerLargeTitle: Platform.OS === 'ios',
                     headerTransparent: Platform.OS === 'ios',
@@ -698,19 +714,27 @@ export default function ActionsScreen() {
             )}
 
             {/* Main Content Area */}
-            {isDesktopWeb ? (
-                <View style={styles.splitRoot}>
+            {usesSplitPane ? (
+                <View style={[styles.splitRoot, isIPad && { paddingTop: insets.top }]}>
                     {/* Left Pane: Actions List (flex: 1) */}
-                    <View style={[styles.splitLeftPane, { borderRightColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
+                    <View style={[styles.splitLeftPane, showTable && styles.tablePane, { borderRightColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
                         {/* Header with Title + Action Buttons */}
                         <View style={styles.splitListHeader}>
                             <View style={styles.splitListHeaderTitleRow}>
                                 <Text style={[styles.splitListHeaderTitle, { color: textColor }]}>Actions</Text>
                                 {isAuthenticated && (
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                        {isDesktopWeb && (
+                                            <TableViewToggle
+                                                table={showTable}
+                                                isDark={isDark}
+                                                alternateView="card"
+                                                onPress={toggleView}
+                                            />
+                                        )}
                                         <TouchableOpacity
                                             onPress={() => setShowInlineSearch(prev => !prev)}
-                                            style={[styles.headerActionCircle, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }]}
+                                            style={[styles.headerActionCircle, tableToolbarSurface(isDark)]}
                                         >
                                             <Ionicons name="search-outline" size={16} color={textColor} />
                                         </TouchableOpacity>
@@ -777,20 +801,49 @@ export default function ActionsScreen() {
                                     <Text style={[styles.emptyTitle, { color: textColor, fontSize: 15 }]}>
                                         {searchQuery.trim() ? 'No Actions Found' : 'No Actions'}
                                     </Text>
-                                    <Text style={[styles.emptySubtitle, { color: subtextColor, fontSize: 12 }]}>
+                                    <Text style={[styles.emptyText, { color: subtextColor, fontSize: 12 }]}>
                                         {searchQuery.trim()
                                             ? `No action matches "${searchQuery.trim()}".`
                                             : 'Everything is clear! No actions pending.'}
                                     </Text>
                                 </View>
+                            ) : showTable ? (
+                                <DesktopRecordTable<Action>
+                                    records={filteredActions}
+                                    isDark={isDark}
+                                    onSelect={action => {
+                                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                        setIsAddModalVisible(false);
+                                        setSelectedAction(prev => prev?.id === action.id ? null : action);
+                                    }}
+                                    columns={[
+                                        { label: 'Action', minWidth: 180, flex: 2, value: action => action.title },
+                                        { label: 'Project / Dept', minWidth: 144, value: action => action.project, prefix: action => action.projectCode },
+                                        { label: 'Type', minWidth: 92, value: action => {
+                                            const type = action.actionType || action.type;
+                                            return type ? type.charAt(0).toUpperCase() + type.slice(1) : undefined;
+                                        } },
+                                        { label: 'Reviewers', minWidth: 126, value: action => action.reviewers?.map(reviewer => reviewer.name).join(', ') },
+                                        {
+                                            label: 'Deadline',
+                                            minWidth: 94,
+                                            value: action => formatCardDate(action.date),
+                                            sortValue: action => action.date,
+                                            color: action => isDeadlineOverdue(action) ? (isDark ? '#FF6961' : '#C62828') : undefined,
+                                        },
+                                        { label: 'Priority', minWidth: 70, value: action => action.priority && action.priority.charAt(0).toUpperCase() + action.priority.slice(1), sortValue: action => ['urgent', 'high', 'medium', 'low'].indexOf(action.priority) },
+                                        { label: 'Status', minWidth: 88, value: action => getStatusStyles(action.status).label, color: action => getStatusStyles(action.status).color },
+                                    ]}
+                                />
                             ) : (
                                 <View style={{ gap: 8 }}>
                                     {filteredActions.map((action, index) => {
-                                        const isSelected = selectedAction?.id === action.id;
+                                        const isSelected = !isAddModalVisible && selectedAction?.id === action.id;
                                         return (
                                             renderActionCard({ action, index, isSelected, onPressOverride: () => {
                                                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                                    setSelectedAction(action);
+                                                    setIsAddModalVisible(false);
+                                                    setSelectedAction(prev => prev?.id === action.id ? null : action);
                                                 } })
                                         );
                                     })}
@@ -799,9 +852,16 @@ export default function ActionsScreen() {
                         </ScrollView>
                     </View>
 
-                    {/* Right Pane: Embedded Action Detail (flex: 2) */}
-                    <View style={[styles.splitRightPane, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
-                        {selectedAction ? (
+                    {(!showTable || isAddModalVisible || selectedAction) &&
+                    <View style={[styles.splitRightPane, showTable && styles.tableDetailPane, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]}>
+                        {isAddModalVisible ? (
+                            <SwiftUIAddActionSheet
+                                isOpened
+                                isEmbedded
+                                onClose={() => setIsAddModalVisible(false)}
+                                onSave={handleActionCreated}
+                            />
+                        ) : selectedAction ? (
                             <SwiftUIActionDetailSheet
                                 isOpened={true}
                                 action={selectedAction}
@@ -838,7 +898,7 @@ export default function ActionsScreen() {
                                 </TouchableOpacity>
                             </View>
                         )}
-                    </View>
+                    </View>}
                 </View>
             ) : (
                 <>
@@ -958,16 +1018,11 @@ export default function ActionsScreen() {
                 </>
             )}
 
-            {/* Add Action Bottom Sheet */}
-            {isAuthenticated && (
+            {isAuthenticated && !usesSplitPane && (
                 <SwiftUIAddActionSheet
                     isOpened={isAddModalVisible}
                     onClose={() => setIsAddModalVisible(false)}
-                    onSave={(action) => {
-                        setActionsList(prev => [action, ...prev]);
-                        setIsAddModalVisible(false);
-                        showToast('Action created');
-                    }}
+                    onSave={handleActionCreated}
                 />
             )}
 
@@ -1425,6 +1480,8 @@ const styles = StyleSheet.create({
         borderRightWidth: StyleSheet.hairlineWidth,
         overflow: 'hidden',
     },
+    tablePane: DESKTOP_TABLE_PANE,
+    tableDetailPane: DESKTOP_TABLE_DETAIL_PANE,
     splitListHeader: { ...DESKTOP_PANEL_HEADER },
     splitListHeaderTitleRow: { ...DESKTOP_PANEL_TITLE_ROW },
     splitListHeaderTitle: { ...DESKTOP_PANEL_TITLE },
