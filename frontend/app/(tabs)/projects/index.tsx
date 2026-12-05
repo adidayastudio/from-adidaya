@@ -1477,6 +1477,38 @@ const styles = StyleSheet.create({
         borderRightWidth: StyleSheet.hairlineWidth,
         overflow: 'hidden',
     },
+    projectGridPane: {
+        minWidth: 0,
+        borderRightWidth: 0,
+    },
+    projectGridCard: {
+        borderRadius: 20,
+        borderWidth: 1,
+        overflow: 'hidden',
+    },
+    projectGridCover: {
+        width: '100%',
+        aspectRatio: 16 / 9,
+    },
+    projectGridCoverFallback: {
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    projectGridBody: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        padding: 14,
+    },
+    projectGridInfo: {
+        flex: 1,
+        minWidth: 0,
+        gap: 5,
+    },
+    projectGridTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+    },
     splitListHeader: { ...DESKTOP_PANEL_HEADER },
     splitListHeaderTitleRow: { ...DESKTOP_PANEL_TITLE_ROW },
     splitListHeaderTitle: { ...DESKTOP_PANEL_TITLE },

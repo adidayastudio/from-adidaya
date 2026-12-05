@@ -19,14 +19,14 @@ test('editing a legacy request without item rows retains its description and act
     run({ id: 'legacy', project_id: 'p', type: 'MATERIAL', description: 'Tx 15 mm', amount: -12.5 }, [{ id: 'p', project_code: 'PRG' }]);
     assert.equal(state.setPurchaseItems[0].name, 'Tx 15 mm');
     assert.equal(state.setPurchaseItems[0].price, -12.5);
-    assert.equal(state.setProjectCode, 'PRG');
+    assert.equal(state.setProjectId, 'p');
 });
 function submit(overrides = {}) {
     const errors = [], saves = [], closed = [];
     const items = [{ id: '1', name: 'Tx 15 mm', qty: 1, price: 10.5, unit: 'pcs' }];
     const env = {
         invoiceNumber: '', adminEditor: { enabled: false, save: async () => ({}) },
-        submitInFlight: { current: false }, projects: [{ id: 'p', project_code: 'PRG' }], departments: [], projectCode: 'PRG', departmentId: '',
+        submitInFlight: { current: false }, targetsReady: true, projects: [{ id: 'p', project_code: 'PRG' }], departments: [], projectId: 'p', departmentId: '',
         category: 'MATERIAL', subcategory: '', activeItems: items, purchaseItems: items, activeTab: 'purchase', purchaseImages: [], reimburseImages: [],
         showFormError: (title, message) => errors.push(message), saveAccountToggle: false, bankName: '', accountNumber: '', accountName: '',
         editRequest: { id: 'existing', statusTag: 'pending' }, isEditMode: true, invoiceDate: '2026-10-19', targetDate: '', priority: 'MEDIUM',
@@ -45,7 +45,7 @@ test('Save Changes calls the update API and closes only after it succeeds', asyn
     assert.equal(state.setIsSubmitting, false);
 });
 test('validation and server errors remain visible and save unlocks for retry', async () => {
-    const missing = submit({ projectCode: '' });
+    const missing = submit({ projectId: '' });
     await missing.run(false);
     assert.match(missing.errors[0], /Project or Department/);
     assert.equal(missing.saves.length, 0);
@@ -61,4 +61,19 @@ test('a legacy request with multiple units keeps its total when editing an attac
     run({ id: 'legacy', project_id: 'p', type: 'MATERIAL', description: 'Items', quantity: 2, amount: 100.5 }, [{ id: 'p', project_code: 'PRG' }]);
     const item = state.setPurchaseItems[0];
     assert.equal(item.qty * item.price, 100.5);
+});
+
+test('saving a project uses its ID even when two projects have the same code', async () => {
+    const projects = [
+        { id: 'first', project_code: 'PRG' },
+        { id: 'selected', project_code: 'PRG' },
+    ];
+    const { run, saves } = submit({ projects, projectId: 'selected' });
+    await run(false);
+    assert.equal(saves[0].payload.project_id, 'selected');
+
+    const unavailable = submit({ projects, projectId: 'missing' });
+    await unavailable.run(false);
+    assert.equal(unavailable.saves.length, 0);
+    assert.match(unavailable.errors[0], /Project or Department/);
 });

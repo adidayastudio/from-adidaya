@@ -6,6 +6,8 @@ const money = (value: number) => `Rp ${value.toLocaleString('id-ID', { maximumFr
 export function AdminTransactionFields({ editor, disabled }: { editor: AdminTransactionEdit; disabled: boolean }) {
     if (!editor.enabled) return null;
     return <Section title="Payment Details">
+        {editor.canEditApprovedAmount && <TextField key={editor.initialization} defaultValue={editor.approvedAmount}
+            onChangeText={editor.updateApprovedAmount} placeholder="Approved Amount" keyboardType="decimal-pad" modifiers={[disabledModifier(disabled)]} />}
         <Text>{`Total Paid: ${money(editor.paid)}`}</Text>
         <Text>{`Remaining: ${money(editor.remaining)}`}</Text>
         {editor.payments.map((payment, index) => <VStack key={`${editor.initialization}-${payment.id}`} alignment="leading" spacing={10}>

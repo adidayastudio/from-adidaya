@@ -2,6 +2,7 @@ import { CrewListLoading } from '@/components/crew/CrewListLoading';
 import ContextMenu from '@/components/ui/PlatformContextMenu';
 import { DesktopRecordTable } from '@/components/ui/DesktopRecordTable';
 import React, { useState, useEffect, useMemo } from 'react';
+import { addDays, eachDayOfInterval, format, parseISO, startOfWeek } from 'date-fns';
 import {
     Alert,
     StyleSheet,
@@ -21,7 +22,6 @@ import { SwiftUICrewHoursSheet } from './SwiftUICrewHoursSheet';
 import { GlassView } from '@/components/ui/GlassView';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
-import { addDays, eachDayOfInterval, format, parseISO, startOfWeek } from 'date-fns';
 import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
 
 // Timezone-safe holiday check
@@ -395,7 +395,7 @@ export function CrewDailyLogTab({
     }, [projectCrewList, search, localLogs, selectedStatusFilter]);
 
     const handleExportDailyLog = async () => {
-        if (!Print || !Sharing) {
+        if (!onViewDocument && (!Print || !Sharing)) {
             alert('Export module is not available on this device.');
             return;
         }
@@ -741,26 +741,32 @@ export function CrewDailyLogTab({
     };
 
     const attendanceOptions = [
-        { status: 'PRESENT', title: 'Present' },
-        { status: 'HALF_DAY', title: 'Half Day' },
-        { status: 'ABSENT', title: 'Absent' },
-        { status: 'CUTI', title: 'On Leave' },
+        { status: 'PRESENT', title: 'Present', cardLabel: 'Present', color: '#34C759', tableText: isDark ? '#8DDEA3' : '#22683A' },
+        { status: 'HALF_DAY', title: 'Half Day', cardLabel: 'Half', color: '#FF9500', tableText: isDark ? '#FFC36D' : '#855000' },
+        { status: 'ABSENT', title: 'Absent', cardLabel: 'Absent', color: '#FF3B30', tableText: isDark ? '#FFA39D' : '#9D302B' },
+        { status: 'CUTI', title: 'On Leave', cardLabel: 'Leave', color: '#AF52DE', tableText: isDark ? '#DEA6FA' : '#78369D' },
     ] as const;
 
-    const getAttendanceLabel = (member: CrewMember) =>
-        attendanceOptions.find(option => option.status === localLogs[member.id]?.status)?.title;
+    const getAttendanceOption = (member: CrewMember) =>
+        attendanceOptions.find(option => option.status === localLogs[member.id]?.status);
 
-    const renderHoursCell = (member: CrewMember, hours: number, label: string) => (
-        <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={`Edit ${label} for ${member.name}`}
-            onPress={() => openHoursEditor(member)}
-            style={[s.tableEditButton, { backgroundColor: cardBg }]}
-        >
-            <Text style={{ color: textColor }}>{hours} h</Text>
-            <Ionicons name="pencil-outline" size={12} color={subtextColor} />
-        </TouchableOpacity>
-    );
+    const renderHoursCell = (member: CrewMember, hours: number, label: string, overtime = false) => {
+        const hasOvertime = overtime && hours > 0;
+        const hoursColor = hours === 0
+            ? (isDark ? '#A1A1A6' : '#6E6E73')
+            : hasOvertime ? (isDark ? '#8BC4FF' : '#245C99') : textColor;
+        return (
+            <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${label} for ${member.name}`}
+                onPress={() => openHoursEditor(member)}
+                style={[s.tableEditButton, { backgroundColor: hasOvertime ? glassBlueBg : cardBg }]}
+            >
+                <Text style={{ color: hoursColor }}>{hours} h</Text>
+                <Ionicons name="pencil-outline" size={12} color={hasOvertime ? hoursColor : subtextColor} />
+            </TouchableOpacity>
+        );
+    };
 
     const cardBorder = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)';
     const searchBg = isDark ? '#1C1C1E' : '#FFF';
@@ -1101,28 +1107,31 @@ export function CrewDailyLogTab({
                                 {
                                     label: 'Status',
                                     minWidth: 125,
-                                    value: getAttendanceLabel,
-                                    renderCell: member => (
-                                        <ContextMenu
-                                            title={`Set attendance for ${member.name}`}
-                                            dropdownMenuMode
-                                            actions={attendanceOptions.map(option => ({
-                                                title: option.title,
-                                                selected: localLogs[member.id]?.status === option.status,
-                                            }))}
-                                            onPress={({ nativeEvent }) => {
-                                                const option = attendanceOptions[nativeEvent.index];
-                                                if (option && option.status !== localLogs[member.id]?.status) {
-                                                    handleStatusSelect(member.id, option.status);
-                                                }
-                                            }}
-                                        >
-                                            <View style={[s.tableEditButton, { backgroundColor: cardBg }]}>
-                                                <Text style={{ color: textColor }}>{getAttendanceLabel(member) ?? 'Set status'}</Text>
-                                                <Ionicons name="chevron-down" size={12} color={subtextColor} />
-                                            </View>
-                                        </ContextMenu>
-                                    ),
+                                    value: member => getAttendanceOption(member)?.title,
+                                    renderCell: member => {
+                                        const attendance = getAttendanceOption(member);
+                                        return (
+                                            <ContextMenu
+                                                title={`Set attendance for ${member.name}`}
+                                                dropdownMenuMode
+                                                actions={attendanceOptions.map(option => ({
+                                                    title: option.title,
+                                                    selected: localLogs[member.id]?.status === option.status,
+                                                }))}
+                                                onPress={({ nativeEvent }) => {
+                                                    const option = attendanceOptions[nativeEvent.index];
+                                                    if (option && option.status !== localLogs[member.id]?.status) {
+                                                        handleStatusSelect(member.id, option.status);
+                                                    }
+                                                }}
+                                            >
+                                                <View style={[s.tableEditButton, { backgroundColor: attendance ? attendance.color + (isDark ? '26' : '19') : cardBg }]}>
+                                                    <Text style={{ color: attendance?.tableText ?? textColor }}>{attendance?.title ?? 'Set status'}</Text>
+                                                    <Ionicons name="chevron-down" size={12} color={attendance?.tableText ?? subtextColor} />
+                                                </View>
+                                            </ContextMenu>
+                                        );
+                                    },
                                 },
                                 {
                                     label: 'Regular Hours',
@@ -1136,7 +1145,7 @@ export function CrewDailyLogTab({
                                     minWidth: 130,
                                     value: member => String(getOvertimeHours(member.id)),
                                     sortValue: member => getOvertimeHours(member.id),
-                                    renderCell: member => renderHoursCell(member, getOvertimeHours(member.id), 'overtime hours'),
+                                    renderCell: member => renderHoursCell(member, getOvertimeHours(member.id), 'overtime hours', true),
                                 },
                             ]}
                         />
@@ -1230,28 +1239,14 @@ export function CrewDailyLogTab({
                                     {/* Redesigned Card Body: Premium Status Segments + Hours bubble */}
                                     <View style={s.cardBottomRowNew}>
                                         <View style={[s.segmentedPickerContainer, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)' }]}>
-                                            {(['PRESENT', 'HALF_DAY', 'ABSENT', 'CUTI'] as const).map(statusVal => {
+                                            {attendanceOptions.map(({ status: statusVal, cardLabel, color }) => {
                                                 const isActive = log.status === statusVal;
-                                                let btnLabel = 'Present';
-                                                let activeColor = '#34C759';
-                                                
-                                                if (statusVal === 'HALF_DAY') {
-                                                    btnLabel = 'Half';
-                                                    activeColor = '#FF9500';
-                                                } else if (statusVal === 'ABSENT') {
-                                                    btnLabel = 'Absent';
-                                                    activeColor = '#FF3B30';
-                                                } else if (statusVal === 'CUTI') {
-                                                    btnLabel = 'Leave';
-                                                    activeColor = '#AF52DE';
-                                                }
-
                                                 return (
                                                     <TouchableOpacity
                                                         key={statusVal}
                                                         style={[
                                                             s.statusSegmentBtn,
-                                                            isActive && { backgroundColor: activeColor }
+                                                            isActive && { backgroundColor: color }
                                                         ]}
                                                         onPress={() => handleStatusSelect(member.id, statusVal)}
                                                         activeOpacity={0.7}
@@ -1265,7 +1260,7 @@ export function CrewDailyLogTab({
                                                                 }
                                                             ]}
                                                         >
-                                                            {btnLabel}
+                                                            {cardLabel}
                                                         </Text>
                                                     </TouchableOpacity>
                                                 );
@@ -1300,7 +1295,7 @@ export function CrewDailyLogTab({
                 <View style={s.emptyState}>
                     <Ionicons name="construct-outline" size={48} color={subtextColor} />
                     <Text style={[s.emptyText, { color: subtextColor }]}>
-                        {selectedProjectCode ? 'No active crew members found.' : 'Select a project to view and edit daily logs.'}
+                        {selectedProjectCode ? (projectCrewList.length ? 'No crew match your search or filters.' : 'No active crew members found.') : 'Select a project to view and edit daily logs.'}
                     </Text>
                 </View>
             )}
@@ -1418,18 +1413,6 @@ const s = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         marginBottom: 16,
-    },
-    dateNavigatorPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        height: 38,
-        borderRadius: 19,
-        borderWidth: 1,
-        paddingHorizontal: 12,
-        gap: 12,
-    },
-    navArrow: {
-        paddingHorizontal: 4,
     },
     dateText: {
         fontSize: 13,
@@ -1806,7 +1789,6 @@ const s = StyleSheet.create({
         fontSize: 13,
         fontWeight: '600',
     },
-    listHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 'auto' },
     toolbarAction: { height: 38, borderRadius: 19, paddingVertical: 0 },
     compactToolbarAction: { width: 38, paddingHorizontal: 0 },
     unifiedControlRow: {
@@ -1993,6 +1975,7 @@ const s = StyleSheet.create({
         fontWeight: '600',
         color: '#FF9500',
     },
+    listHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 'auto' },
     selectAllBtn: {
         paddingHorizontal: 8,
         paddingVertical: 4,
@@ -2122,9 +2105,9 @@ const s = StyleSheet.create({
         fontWeight: '700',
     },
     searchIconBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         borderWidth: 1,
         alignItems: 'center',
         justifyContent: 'center',
@@ -2132,8 +2115,8 @@ const s = StyleSheet.create({
     searchBarRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        height: 40,
-        borderRadius: 20,
+        height: 38,
+        borderRadius: 19,
         borderWidth: 1,
         paddingHorizontal: 14,
         marginBottom: 10,

@@ -14,10 +14,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { CrewWebDateField, formatCrewDateInput } from './CrewWebDateField';
 import { GlassView } from '../ui/GlassView';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { Assignment, CrewMember, Project, CREW_ROLE_LABELS, generateContractNumber, CrewDocument } from './mockData';
+import { Assignment, CrewMember, Project, CREW_ROLE_LABELS, generateContractNumber, CrewDocument, matchProjectCode } from './mockData';
 import * as FileSystem from 'expo-file-system/legacy';
 import { PlatformIcon } from '../ui/PlatformIcon';
 
@@ -100,7 +101,8 @@ export function CrewAssignmentModal({
     }, [assignment, visible]);
 
     const selectedCrew = crewMembers.find(c => c.id === selectedCrewId);
-    const selectedProject = projects.find(p => p.code === selectedProjectCode);
+    const selectedProject = projects.find(p => p.code === selectedProjectCode)
+        ?? projects.find(p => matchProjectCode(p.code, selectedProjectCode));
 
     const activeAssignment = assignments.find(
         a => a.crewId === selectedCrewId && a.status === 'ACTIVE' && a.id !== (assignment?.id || '')
@@ -467,7 +469,7 @@ export function CrewAssignmentModal({
     const handleViewContractPDF = async (targetAssign?: Assignment) => {
         const activeAssign = targetAssign || assignment;
         if (!activeAssign) return;
-        if (!Print || !Sharing) {
+        if (!onViewDocument && (!Print || !Sharing)) {
             Alert.alert('Error', 'PDF export is not supported on this build.');
             return;
         }
@@ -645,7 +647,7 @@ export function CrewAssignmentModal({
         } else if (assignment && assignment.crewId) {
             setSelectedCrewId(assignment.crewId);
             setSelectedProjectCode(projects[0]?.code || '');
-            const today = new Date().toISOString().split('T')[0];
+            const today = formatCrewDateInput(new Date());
             setStartDate(today);
             setEndDate('');
             setStatus('ACTIVE');
@@ -653,7 +655,7 @@ export function CrewAssignmentModal({
         } else if (preselectedCrewId) {
             setSelectedCrewId(preselectedCrewId);
             setSelectedProjectCode(projects[0]?.code || '');
-            const today = new Date().toISOString().split('T')[0];
+            const today = formatCrewDateInput(new Date());
             setStartDate(today);
             setEndDate('');
             setStatus('ACTIVE');
@@ -662,7 +664,7 @@ export function CrewAssignmentModal({
             setSelectedCrewId(crewMembers[0]?.id || '');
             setSelectedProjectCode(projects[0]?.code || '');
             // Default to today's date YYYY-MM-DD
-            const today = new Date().toISOString().split('T')[0];
+            const today = formatCrewDateInput(new Date());
             setStartDate(today);
             setEndDate('');
             setStatus('ACTIVE');
@@ -670,6 +672,8 @@ export function CrewAssignmentModal({
         }
         setIsCrewDropdownOpen(false);
         setIsProjectDropdownOpen(false);
+        setShowStartDatePicker(false);
+        setShowEndDatePicker(false);
     }, [assignment, visible, crewMembers, projects, preselectedCrewId]);
 
     const handleSave = () => {
@@ -678,11 +682,16 @@ export function CrewAssignmentModal({
             return;
         }
         if (!selectedProjectCode) {
-            Alert.alert('Pilih Proyek', 'Silakan pilih proyek terlebih dahulu sebelum melanjutkan.');
+            alert('Please select a project.');
             return;
         }
         if (!startDate.trim()) {
             alert('Please enter a start date.');
+            return;
+        }
+
+        if (endDate && endDate < startDate) {
+            alert('End date must be on or after the start date.');
             return;
         }
 
@@ -693,15 +702,15 @@ export function CrewAssignmentModal({
         }
 
         if (showProjectTransferWarning && !projectTransferConfirmed) {
-            Alert.alert('Confirmation Required', 'Please confirm the project transfer before saving.');
+            alert('Please confirm the project transfer before saving.');
             return;
         }
         if (showEarlyTerminationWarning && !earlyTerminationConfirmed) {
-            Alert.alert('Confirmation Required', 'Please confirm the early contract termination before saving.');
+            alert('Please confirm the early contract termination before saving.');
             return;
         }
         if (showExtensionWarning && !extensionConfirmed) {
-            Alert.alert('Confirmation Required', 'Please confirm the contract extension before saving.');
+            alert('Please confirm the contract extension before saving.');
             return;
         }
 
@@ -782,7 +791,7 @@ export function CrewAssignmentModal({
                 </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={[s.content, isEmbedded && { paddingHorizontal: 24, paddingBottom: 60, maxWidth: 840, width: '100%', alignSelf: 'center' }]} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+            <ScrollView style={isEmbedded ? s.embeddedScroll : undefined} contentContainerStyle={[s.content, isEmbedded && { paddingHorizontal: 24, paddingBottom: 60, maxWidth: 840, width: '100%', alignSelf: 'center' }]} showsVerticalScrollIndicator={false} nestedScrollEnabled>
                             {!isEditing ? (
                                 // --- DETAIL MODE ---
                                 <>
@@ -867,7 +876,7 @@ export function CrewAssignmentModal({
                                                                                 {assign.status}
                                                                             </Text>
                                                                         </View>
-                                                                        <TouchableOpacity 
+                                                                        <TouchableOpacity
                                                                             style={{ padding: 4 }}
                                                                             onPress={() => handleViewContractPDF(assign)}
                                                                         >
@@ -1116,35 +1125,43 @@ export function CrewAssignmentModal({
                                         <View style={[s.inputRow, { marginTop: 12 }]}>
                                             <View style={[s.inputGroup, { flex: 1, marginBottom: 0 }]}>
                                                 <Text style={[s.label, { color: subtextColor }]}>Start Date *</Text>
-                                                <TouchableOpacity
-                                                    style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center' }]}
-                                                    onPress={() => setShowStartDatePicker(true)}
-                                                >
-                                                    <Text style={{ color: startDate ? textColor : subtextColor, fontWeight: '500' }}>
-                                                        {startDate ? formatDate(startDate) : 'Select Date'}
-                                                    </Text>
-                                                </TouchableOpacity>
+                                                {Platform.OS === 'web' ? (
+                                                    <CrewWebDateField label="Start Date" value={startDate} onChange={setStartDate} isDark={isDark} textColor={textColor} />
+                                                ) : (
+                                                    <TouchableOpacity
+                                                        style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center' }]}
+                                                        onPress={() => setShowStartDatePicker(true)}
+                                                    >
+                                                        <Text style={{ color: startDate ? textColor : subtextColor, fontWeight: '500' }}>
+                                                            {startDate ? formatDate(startDate) : 'Select Date'}
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                )}
                                             </View>
                                             <View style={[s.inputGroup, { flex: 1, marginBottom: 0 }]}>
                                                 <Text style={[s.label, { color: subtextColor }]}>End Date (Optional)</Text>
-                                                <View style={{ position: 'relative' }}>
-                                                    <TouchableOpacity
-                                                        style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center', paddingRight: endDate ? 36 : 16 }]}
-                                                        onPress={() => setShowEndDatePicker(true)}
-                                                    >
-                                                        <Text style={{ color: endDate ? textColor : subtextColor, fontWeight: '500' }} numberOfLines={1}>
-                                                            {endDate ? formatDate(endDate) : 'Ongoing'}
-                                                        </Text>
-                                                    </TouchableOpacity>
-                                                    {endDate !== '' && (
-                                                        <TouchableOpacity 
-                                                            style={{ position: 'absolute', right: 12, top: 12, padding: 4 }}
-                                                            onPress={() => setEndDate('')}
+                                                {Platform.OS === 'web' ? (
+                                                    <CrewWebDateField label="End Date" value={endDate} onChange={setEndDate} isDark={isDark} textColor={textColor} />
+                                                ) : (
+                                                    <View style={{ position: 'relative' }}>
+                                                        <TouchableOpacity
+                                                            style={[s.input, { backgroundColor: inputBg, borderColor: inputBorder, justifyContent: 'center', paddingRight: endDate ? 36 : 16 }]}
+                                                            onPress={() => setShowEndDatePicker(true)}
                                                         >
-                                                            <Ionicons name="close-circle" size={16} color={subtextColor} />
+                                                            <Text style={{ color: endDate ? textColor : subtextColor, fontWeight: '500' }} numberOfLines={1}>
+                                                                {endDate ? formatDate(endDate) : 'Ongoing'}
+                                                            </Text>
                                                         </TouchableOpacity>
-                                                    )}
-                                                </View>
+                                                        {endDate !== '' && (
+                                                            <TouchableOpacity
+                                                                style={{ position: 'absolute', right: 12, top: 12, padding: 4 }}
+                                                                onPress={() => setEndDate('')}
+                                                            >
+                                                                <Ionicons name="close-circle" size={16} color={subtextColor} />
+                                                            </TouchableOpacity>
+                                                        )}
+                                                    </View>
+                                                )}
                                             </View>
                                         </View>
 
@@ -1152,13 +1169,13 @@ export function CrewAssignmentModal({
                                             Platform.OS === 'ios' ? (
                                                 <View style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)', borderRadius: 16, padding: 8, marginTop: 12 }}>
                                                     <DateTimePicker
-                                                        value={startDate && !isNaN(new Date(startDate).getTime()) ? new Date(startDate) : new Date()}
+                                                        value={startDate && !isNaN(new Date(`${startDate}T12:00:00`).getTime()) ? new Date(`${startDate}T12:00:00`) : new Date()}
                                                         mode="date"
                                                         display="inline"
                                                         themeVariant={isDark ? 'dark' : 'light'}
                                                         onChange={(event, selectedDate) => {
                                                             if (selectedDate) {
-                                                                const formatted = selectedDate.toISOString().split('T')[0];
+                                                                const formatted = formatCrewDateInput(selectedDate);
                                                                 setStartDate(formatted);
                                                             }
                                                         }}
@@ -1173,13 +1190,13 @@ export function CrewAssignmentModal({
                                                 </View>
                                             ) : (
                                                 <DateTimePicker
-                                                    value={startDate && !isNaN(new Date(startDate).getTime()) ? new Date(startDate) : new Date()}
+                                                    value={startDate && !isNaN(new Date(`${startDate}T12:00:00`).getTime()) ? new Date(`${startDate}T12:00:00`) : new Date()}
                                                     mode="date"
                                                     display="default"
                                                     onChange={(event, selectedDate) => {
                                                         setShowStartDatePicker(false);
                                                         if (selectedDate) {
-                                                            const formatted = selectedDate.toISOString().split('T')[0];
+                                                            const formatted = formatCrewDateInput(selectedDate);
                                                             setStartDate(formatted);
                                                         }
                                                     }}
@@ -1191,13 +1208,13 @@ export function CrewAssignmentModal({
                                             Platform.OS === 'ios' ? (
                                                 <View style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)', borderRadius: 16, padding: 8, marginTop: 12 }}>
                                                     <DateTimePicker
-                                                        value={endDate && !isNaN(new Date(endDate).getTime()) ? new Date(endDate) : new Date()}
+                                                        value={endDate && !isNaN(new Date(`${endDate}T12:00:00`).getTime()) ? new Date(`${endDate}T12:00:00`) : new Date()}
                                                         mode="date"
                                                         display="inline"
                                                         themeVariant={isDark ? 'dark' : 'light'}
                                                         onChange={(event, selectedDate) => {
                                                             if (selectedDate) {
-                                                                const formatted = selectedDate.toISOString().split('T')[0];
+                                                                const formatted = formatCrewDateInput(selectedDate);
                                                                 setEndDate(formatted);
                                                             }
                                                         }}
@@ -1212,13 +1229,13 @@ export function CrewAssignmentModal({
                                                 </View>
                                             ) : (
                                                 <DateTimePicker
-                                                    value={endDate && !isNaN(new Date(endDate).getTime()) ? new Date(endDate) : new Date()}
+                                                    value={endDate && !isNaN(new Date(`${endDate}T12:00:00`).getTime()) ? new Date(`${endDate}T12:00:00`) : new Date()}
                                                     mode="date"
                                                     display="default"
                                                     onChange={(event, selectedDate) => {
                                                         setShowEndDatePicker(false);
                                                         if (selectedDate) {
-                                                            const formatted = selectedDate.toISOString().split('T')[0];
+                                                            const formatted = formatCrewDateInput(selectedDate);
                                                             setEndDate(formatted);
                                                         }
                                                     }}
@@ -1360,18 +1377,15 @@ export function CrewAssignmentModal({
                                         <TouchableOpacity
                                             style={[s.footerButton, s.deleteButton, { backgroundColor: isDark ? 'rgba(255,59,48,0.12)' : 'rgba(255,59,48,0.06)', borderColor: 'rgba(255,59,48,0.2)', borderWidth: 1 }]}
                                             onPress={() => {
-                                                Alert.alert(
-                                                    'Delete Assignment',
-                                                    `Are you sure you want to delete the assignment for ${selectedCrew?.name || assignment.crewName}? This action cannot be undone.`,
-                                                    [
-                                                        { text: 'Cancel', style: 'cancel' },
-                                                        {
-                                                            text: 'Delete',
-                                                            style: 'destructive',
-                                                            onPress: () => onDelete(assignment.id)
-                                                        }
-                                                    ]
-                                                );
+                                                const message = `Delete the assignment for ${selectedCrew?.name || assignment.crewName}?`;
+                                                if (Platform.OS === 'web') {
+                                                    if (window.confirm(message)) onDelete(assignment.id);
+                                                    return;
+                                                }
+                                                Alert.alert('Delete Assignment', message, [
+                                                    { text: 'Cancel', style: 'cancel' },
+                                                    { text: 'Delete', style: 'destructive', onPress: () => onDelete(assignment.id) },
+                                                ]);
                                             }}
                                         >
                                             <Ionicons name="trash-outline" size={18} color="#FF3B30" />
@@ -1434,6 +1448,7 @@ export function CrewAssignmentModal({
 }
 
 const s = StyleSheet.create({
+    embeddedScroll: { flex: 1, minHeight: 0 },
     embeddedSheet: {
         flex: 1,
         width: '100%',

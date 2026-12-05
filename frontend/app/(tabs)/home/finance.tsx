@@ -8,6 +8,7 @@ import { ConsolidationCard } from '@/components/finance/ConsolidationCard';
 import { ConsolidationPaymentModal } from '@/components/finance/ConsolidationPaymentModal';
 import { CreateConsolidationPreviewSheet } from '@/components/finance/CreateConsolidationPreviewSheet';
 import { FinanceHeroOverviewCard } from '@/components/finance/FinanceHeroOverviewCard';
+import { FinancePeriodType, getFinanceOverviewRange, summarizeFinanceOverview } from '@/lib/financeOverview';
 import { FinanceMonthlyStackedOverview } from '@/components/finance/FinanceMonthlyStackedOverview';
 import { FinancePayModal } from '@/components/finance/FinancePayModal';
 import { FinanceActionType, FinanceRequestActionModal } from '@/components/finance/FinanceRequestActionModal';
@@ -41,7 +42,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { MANAGEMENT_ROLES, useUserContext } from '@/context/UserProvider';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { PurchasingConsolidationItem, isRequestEligibleForConsolidation } from '@/lib/api/financeConsolidation';
-import { formatDepartmentCode, fetchOrganizationDepartments } from '@/lib/api/financeSetup';
+import { DEFAULT_FINANCE_GENERAL_SETTINGS, formatDepartmentCode, fetchOrganizationDepartments, formatFinanceAmount, getFinanceGeneralSettings } from '@/lib/api/financeSetup';
 import { fetchProjects } from '@/lib/api/finance';
 import { APP_MODE } from '@/lib/supabase';
 import {
@@ -98,20 +99,7 @@ const FINANCE_SEGMENTS: Segment[] = [
 ];
 
 function formatShortBalance(amount: number) {
-    if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(1)}B`;
-    if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(1)}M`;
-    if (amount >= 1_000) return `${(amount / 1_000).toFixed(0)}K`;
-    return String(amount);
-}
-
-function formatCurrency(amount: number) {
-    const val = typeof amount === 'number' && !isNaN(amount) ? amount : 0;
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(val).replace('IDR', 'Rp');
+    return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 }).format(amount);
 }
 
 function getOpaqueColor(hexColor: string, isDark: boolean): string {
@@ -211,14 +199,8 @@ function calculateSummary(items: any[], categoryIcon: string) {
     let cashPaidAmount = 0;
     const outstanding = { amount: 0, count: 0 };
     items.forEach(item => {
-        let amount = 0;
-        if (item && item.amount !== null && item.amount !== undefined) {
-            if (typeof item.amount === 'number') {
-                amount = item.amount;
-            } else if (typeof item.amount === 'string') {
-                amount = parseInt(item.amount.replace(/[^0-9]/g, ''), 10) || 0;
-            }
-        }
+        const numericAmount = Number(item?.amount);
+        const amount = Number.isFinite(numericAmount) ? numericAmount : 0;
         stats.total.amount += amount;
         stats.total.count += 1;
 
@@ -372,8 +354,10 @@ export default function FinanceScreen() {
         isConsolidationEnabled,
         hasTeamAccess,
         refreshData,
+        loadRequestMonth,
         isLoading,
         historyReady,
+        loadedRequestPeriods,
         hasFinanceData,
         loadError,
         updateRequestStatus,
@@ -385,6 +369,15 @@ export default function FinanceScreen() {
     const [activeSegment, setActiveSegment] = useState('overview');
     const showSubNavigation = APP_MODE !== 'adidaya' && activeScope === 'team' && hasTeamAccess;
     const activeWorkflowTab = APP_MODE === 'adidaya' ? 'request' : selectedWorkflowTab;
+    const [amountSettings, setAmountSettings] = useState(DEFAULT_FINANCE_GENERAL_SETTINGS);
+    useEffect(() => {
+        let active = true;
+        getFinanceGeneralSettings().then(settings => { if (active) setAmountSettings(settings); });
+        return () => { active = false; };
+    }, [activeSegment]);
+    const formatCurrency = (amount: number) => `${amountSettings.currencySymbol} ${formatFinanceAmount(
+        Number.isFinite(Number(amount)) ? Number(amount) : 0, amountSettings
+    )}`;
     const isManager = useMemo(() => {
         if (!profile?.role) return false;
         const roleStr = String(profile.role).toLowerCase().trim();
@@ -610,6 +603,7 @@ export default function FinanceScreen() {
     }, [user?.id]);
 
     const [selectedMonth, setSelectedMonth] = useState<Date>(new Date());
+    const [overviewPeriod, setOverviewPeriod] = useState<FinancePeriodType>('this_month');
     const [selectedDepartmentCode, setSelectedDepartmentCode] = useState<string>('ALL');
 
     const [dateFilterType, setDateFilterType] = useState<'month' | 'all' | 'range'>('month');
@@ -617,6 +611,32 @@ export default function FinanceScreen() {
     const [customEndDate, setCustomEndDate] = useState<Date | null>(null);
     const [pickerPhase, setPickerPhase] = useState<'none' | 'start' | 'end'>('none');
     const [tempStartDate, setTempStartDate] = useState<Date | null>(null);
+
+    const usesRequestHistory = ['overview', 'purchasing', 'reimbursement'].includes(activeSegment);
+    const now = new Date();
+    const isCurrentMonth = selectedMonth.getFullYear() === now.getFullYear()
+        && selectedMonth.getMonth() === now.getMonth();
+    const requestedYear = selectedMonth.getFullYear();
+    const requestedMonth = selectedMonth.getMonth();
+    const monthKey = `${requestedYear}-${String(requestedMonth + 1).padStart(2, '0')}-01`;
+    const nextMonth = new Date(requestedYear, requestedMonth + 1, 1);
+    const monthEnd = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-01`;
+    const selectedMonthCached = loadedRequestPeriods.some(period => period.start <= monthKey && period.end >= monthEnd);
+    const hasSelectedMonth = historyReady || selectedMonthCached || (isCurrentMonth && hasFinanceData);
+    const shouldLoadMonth = isAuthenticated && usesRequestHistory && activeSegment !== 'overview' && dateFilterType === 'month' && !isCurrentMonth && !hasSelectedMonth;
+    const [monthRetry, setMonthRetry] = useState(0);
+    const [monthLoad, setMonthLoad] = useState<{ key: string; error: string | null } | null>(null);
+    useEffect(() => {
+        setMonthLoad(null);
+        if (!shouldLoadMonth) return;
+        let active = true;
+        loadRequestMonth(monthKey, monthEnd).then(() => {
+            if (active) setMonthLoad({ key: monthKey, error: null });
+        }).catch(() => {
+            if (active) setMonthLoad({ key: monthKey, error: 'Could not load this month.' });
+        });
+        return () => { active = false; };
+    }, [shouldLoadMonth, monthKey, monthEnd, loadRequestMonth, monthRetry]);
 
     const [fetchedProjects, setFetchedProjects] = useState<any[]>([]);
     const [fetchedDepartments, setFetchedDepartments] = useState<any[]>([]);
@@ -781,6 +801,20 @@ export default function FinanceScreen() {
         });
         return amounts;
     }, [consolidations]);
+
+    const overview = useMemo(() => {
+        const overviewRange = getFinanceOverviewRange(selectedMonth, overviewPeriod);
+        const overviewPurchases = purchasingRequests
+            .filter(item => selectedDepartmentCode === 'ALL' || filterRequestMatches(item, selectedDepartmentCode))
+            .map(item => ({ ...item, _paid_amount: paidAmountsByRequestId.get(item.id) ?? item._paid_amount }));
+        const overviewReimbursements = reimbursementRequests
+            .filter(item => selectedDepartmentCode === 'ALL' || filterRequestMatches(item, selectedDepartmentCode));
+        const purchases = summarizeFinanceOverview(overviewPurchases, overviewRange);
+        const reimbursements = summarizeFinanceOverview(overviewReimbursements, overviewRange);
+        const paidByDay = new Map(purchases.paidByDay);
+        reimbursements.paidByDay.forEach((amount, day) => paidByDay.set(day, (paidByDay.get(day) ?? 0) + amount));
+        return { overviewPurchases, overviewReimbursements, purchases, reimbursements, paidByDay };
+    }, [selectedMonth, overviewPeriod, purchasingRequests, reimbursementRequests, paidAmountsByRequestId, selectedDepartmentCode, filterRequestMatches]);
 
     const filteredPurchasingForStats = useMemo(() => {
         return purchasingRequests.filter(item => {
@@ -1288,22 +1322,14 @@ export default function FinanceScreen() {
 
         const { item, moduleType } = payTarget;
 
-        // Close detail drawer and pay modal immediately to provide instant snappy UI responsiveness
+        await payRequest(item.id, moduleType, {
+            ...payload,
+            ref: item.ref,
+        });
         setExpandedId(null);
         setShowRequestDetail(false);
         setSelectedRequest(null);
-        setShowPayModal(false);
-        setPayTarget(null);
-
-        try {
-            await payRequest(item.id, moduleType, {
-                ...payload,
-                ref: item.ref,
-            });
-            Alert.alert('Success', 'Payment successfully processed.');
-        } catch (error: any) {
-            Alert.alert('Error', error.message || 'Failed to process payment.');
-        }
+        Alert.alert('Success', 'Payment successfully processed.');
     }, [payTarget, payRequest]);
 
     const handleFinanceActionConfirm = useCallback(async (payload: { reason?: string; approvedAmount?: number }) => {
@@ -1317,52 +1343,48 @@ export default function FinanceScreen() {
         setShowRequestDetail(false);
         setSelectedRequest(null);
 
-        try {
-            if (actionType === 'delete') {
-                await deleteRequest(item.id, moduleType);
-                Alert.alert('Success', 'Request successfully deleted.');
-                return;
-            }
-
-            const statusMap: Record<FinanceActionType, { status: string; statusTag: string; friendlyName: string; extra?: Record<string, any> }> = {
-                approve: {
-                    status: 'Approved',
-                    statusTag: 'approved',
-                    friendlyName: 'approved',
-                    extra: { approved_amount: moduleType === 'reimbursement' ? item.amount : (payload.approvedAmount ?? item.amount) },
-                },
-                reject: {
-                    status: 'Rejected',
-                    statusTag: 'rejected',
-                    friendlyName: 'rejected',
-                    extra: { rejection_reason: payload.reason },
-                },
-                revision: {
-                    status: 'Need Revision',
-                    statusTag: 'revision',
-                    friendlyName: 'sent back for revision',
-                    extra: { revision_reason: payload.reason },
-                },
-                submit: {
-                    status: 'Pending',
-                    statusTag: 'pending',
-                    friendlyName: 'submitted',
-                },
-                cancelSubmit: {
-                    status: 'Draft',
-                    statusTag: 'draft',
-                    friendlyName: 'returned to draft',
-                },
-                delete: { status: 'Draft', statusTag: 'draft', friendlyName: 'deleted' },
-                pay: { status: 'Paid', statusTag: 'paid', friendlyName: 'marked as paid' },
-            };
-
-            const mapped = statusMap[actionType];
-            await updateRequestStatus(item.id, moduleType, mapped.status, mapped.statusTag, mapped.extra);
-            Alert.alert('Success', `Request successfully ${mapped.friendlyName}.`);
-        } catch (error: any) {
-            Alert.alert('Error', error.message || 'Failed to perform action.');
+        if (actionType === 'delete') {
+            await deleteRequest(item.id, moduleType);
+            Alert.alert('Success', 'Request successfully deleted.');
+            return;
         }
+
+        const statusMap: Record<FinanceActionType, { status: string; statusTag: string; friendlyName: string; extra?: Record<string, any> }> = {
+            approve: {
+                status: 'Approved',
+                statusTag: 'approved',
+                friendlyName: 'approved',
+                extra: { approved_amount: payload.approvedAmount ?? item.amount },
+            },
+            reject: {
+                status: 'Rejected',
+                statusTag: 'rejected',
+                friendlyName: 'rejected',
+                extra: { rejection_reason: payload.reason },
+            },
+            revision: {
+                status: 'Need Revision',
+                statusTag: 'revision',
+                friendlyName: 'sent back for revision',
+                extra: { revision_reason: payload.reason },
+            },
+            submit: {
+                status: 'Pending',
+                statusTag: 'pending',
+                friendlyName: 'submitted',
+            },
+            cancelSubmit: {
+                status: 'Draft',
+                statusTag: 'draft',
+                friendlyName: 'returned to draft',
+            },
+            delete: { status: 'Draft', statusTag: 'draft', friendlyName: 'deleted' },
+            pay: { status: 'Paid', statusTag: 'paid', friendlyName: 'marked as paid' },
+        };
+
+        const mapped = statusMap[actionType];
+        await updateRequestStatus(item.id, moduleType, mapped.status, mapped.statusTag, mapped.extra);
+        Alert.alert('Success', `Request successfully ${mapped.friendlyName}.`);
     }, [actionTarget, actionModalType, deleteRequest, updateRequestStatus]);
 
     const getFinanceTableValues = (item: any) => [
@@ -1371,7 +1393,7 @@ export default function FinanceScreen() {
         item.cardRef || item.shortRef || item.ref,
         item.title || item.description || 'Request',
         item.status,
-        item.amount,
+        item.approved_amount ?? item.amount,
     ];
 
     const getFundingTableValues = (source: any) => [
@@ -1513,7 +1535,7 @@ export default function FinanceScreen() {
                         {renderFinanceTableRow(getFinanceTableValues(item).map((value, index) => {
                             const { label } = FINANCE_TABLE_COLUMNS[index];
                             if (label === 'Date') return formatCardDate(value);
-                            if (label === 'Amount' && typeof value === 'number') return formatCurrency(value);
+                            if (label === 'Amount' && value != null) return formatCurrency(Number(value));
                             return value;
                         }))}
                     </TouchableOpacity>
@@ -1599,7 +1621,7 @@ export default function FinanceScreen() {
                             </View>
                         </View>
                         <View style={s.itemRightCol}>
-                            <Text style={[s.itemAmount, { color: textColor }]}>{typeof item.amount === 'number' ? formatCurrency(item.amount) : item.amount}</Text>
+                            <Text style={[s.itemAmount, { color: textColor }]}>{formatCurrency(Number(item.approved_amount ?? item.amount ?? 0))}</Text>
                             <Text style={[s.itemStatus, { color: getFinanceStatusColor(item.status, isDark) }]}>{item.status}</Text>
                         </View>
                     </View>
@@ -1655,7 +1677,7 @@ export default function FinanceScreen() {
         ? s.tableSummaryCard
         : { width, marginRight: 12, marginBottom: 0 };
 
-    const renderFilterCards = (summaryData: any) => {
+    const renderFilterCards = (summaryData: any, loading = false) => {
         if (!summaryData) return null;
         const keys = Object.keys(summaryData);
         return renderSummaryCards(keys.map((key) => {
@@ -1665,6 +1687,8 @@ export default function FinanceScreen() {
             return (
                 <FinanceSummaryCard
                     key={key}
+                    loading={loading}
+                    selected={isSelected}
                     icon={card.icon as any}
                     iconColor={card.color}
                     value={(card.count ?? 0).toString()}
@@ -2376,7 +2400,7 @@ export default function FinanceScreen() {
         );
     };
 
-    const renderBody = () => {
+    const renderBody = (loading = false) => {
         const q = searchQuery.toLowerCase().trim();
 
         if (activeSegment === 'setup') {
@@ -2701,76 +2725,66 @@ export default function FinanceScreen() {
             );
         }
 
-        const pStats_v = purchasingStats;
-        const rStats_v = reimbursementStats;
-        const totalPaid = purchasingCashPaid + reimbursementCashPaid;
-        const baseline = 350000000;
-        const trendVal = baseline > 0 ? Math.round((totalPaid / baseline) * 100) : 0;
-        const isNormalVal = trendVal >= 80 && trendVal <= 110;
-        const totalFundingBalance = fundingSources.reduce((sum, source) => sum + (source.balance || 0), 0);
+        const overviewLoading = loading;
+        const { overviewPurchases, overviewReimbursements, purchases, reimbursements, paidByDay } = overview;
+        const totalPaid = purchases.paidAmount + reimbursements.paidAmount;
+        const outstandingAmount = purchases.outstandingAmount + reimbursements.outstandingAmount;
+        const totalFundingBalance = fundingSources.reduce((sum, source) => sum + (Number(source.balance) || 0), 0);
         const activeFundingCount = fundingSources.filter(source => source.is_active !== false).length;
+        const paidLabel = { this_month: 'Total Paid (Month)', '3_months': 'Total Paid (3M)', '1_year': 'Total Paid (1Y)', all_time: 'Total Paid (All)' }[overviewPeriod];
+
+        const overviewAmountSettings = {
+            ...amountSettings,
+            decimalPrecision: 0,
+            roundingMethod: amountSettings.roundingMethod === 'none' ? 'standard' as const : amountSettings.roundingMethod,
+        };
+        const formatOverviewAmount = (amount: number) =>
+            `${overviewAmountSettings.currencySymbol} ${formatFinanceAmount(amount, overviewAmountSettings)}`;
 
         const summaryCards_v = activeScope === 'me'
             ? [
-                { value: pStats_v.paid.count.toString(), label: 'My Purchases', sub: formatCurrency(pStats_v.paid.amount), icon: 'cart.fill', color: '#34C759', segment: 'purchasing' },
-                { value: rStats_v.paid.count.toString(), label: 'My Reimbursements', sub: formatCurrency(rStats_v.paid.amount), icon: 'doc.text.fill', color: '#007AFF', segment: 'reimbursement' },
-                { value: pStats_v.pending.count.toString(), label: 'Pending Purchases', sub: formatCurrency(pStats_v.pending.amount), icon: 'cart.fill', color: '#FF9500', segment: 'purchasing' },
-                { value: rStats_v.pending.count.toString(), label: 'Pending Reimbursement', sub: formatCurrency(rStats_v.pending.amount), icon: 'doc.text.fill', color: '#FF9500', segment: 'reimbursement' },
+                { value: String(purchases.paidCount), label: 'My Purchases', sub: formatOverviewAmount(purchases.paidAmount), icon: 'cart.fill', color: '#34C759', segment: 'purchasing' },
+                { value: String(reimbursements.paidCount), label: 'My Reimbursements', sub: formatOverviewAmount(reimbursements.paidAmount), icon: 'doc.text.fill', color: '#007AFF', segment: 'reimbursement' },
+                { value: String(purchases.pendingCount), label: 'Pending Purchases', sub: formatOverviewAmount(purchases.pendingAmount), icon: 'cart.fill', color: '#FF9500', segment: 'purchasing' },
+                { value: String(reimbursements.pendingCount), label: 'Pending Reimbursement', sub: formatOverviewAmount(reimbursements.pendingAmount), icon: 'doc.text.fill', color: '#FF9500', segment: 'reimbursement' },
             ]
             : [
-                {
-                    value: `+${trendVal}%`,
-                    valueStyle: isNormalVal ? 'positive' : 'negative',
-                    label: dateFilterType === 'month' ? 'Total Paid (Month)' : 'Total Paid',
-                    sub: formatCurrency(purchasingCashPaid + reimbursementCashPaid),
-                    subValueStyle: 'bold',
-                    icon: 'checkmark.circle.fill',
-                    color: '#34C759',
-                    segment: 'reports',
-                    disabled: true
-                },
-                { value: (purchasingOutstanding.count + reimbursementOutstanding.count).toString(), label: 'Outstanding Bills', sub: formatCurrency(purchasingOutstanding.amount + reimbursementOutstanding.amount), icon: 'cart.fill', color: '#FF9500', segment: 'purchasing' },
-                { value: rStats_v.pending.count.toString(), label: 'Reimburse Pending', sub: formatCurrency(rStats_v.pending.amount), icon: 'doc.text.fill', color: '#FF9500', segment: 'reimbursement' },
+                { value: String(purchases.paidCount + reimbursements.paidCount), label: paidLabel, sub: formatOverviewAmount(totalPaid), icon: 'checkmark.circle.fill', color: '#34C759', segment: 'reports', disabled: true },
+                { value: String(purchases.outstandingCount + reimbursements.outstandingCount), label: 'Outstanding Bills', sub: formatOverviewAmount(outstandingAmount), icon: 'cart.fill', color: '#FF9500', segment: 'purchasing' },
+                { value: String(reimbursements.pendingCount), label: 'Reimburse Pending', sub: formatOverviewAmount(reimbursements.pendingAmount), icon: 'doc.text.fill', color: '#FF9500', segment: 'reimbursement' },
                 { value: formatShortBalance(totalFundingBalance), label: 'Balance', sub: `${activeFundingCount} Account${activeFundingCount === 1 ? '' : 's'}`, icon: 'creditcard.fill', color: '#007AFF', segment: 'funding' },
             ];
 
-        const searchFilteredPurchasing = filteredPurchasingForStats.filter(item => matchesFinanceRequestSearch(item, q));
-        const searchFilteredReimbursement = filteredReimbursementForStats.filter(item => matchesFinanceRequestSearch(item, q));
-
-        const overviewTransactions = [...filteredPurchasingForStats, ...filteredReimbursementForStats].map(item => {
-            const payment = getRequestPaymentTotals(item);
-            return {
-                date: item.date || item.created_at,
-                paidAmount: payment.paid,
-                totalAmount: payment.paid + (getRequestFilterStatus(item) === 'approved' ? payment.remaining : 0),
-                statusTag: item.statusTag || 'pending',
-                status: item.status,
-            };
-        });
-        const outstandingAmount = purchasingOutstanding.amount + reimbursementOutstanding.amount;
-        const outstandingCount = purchasingOutstanding.count + reimbursementOutstanding.count;
+        const searchFilteredPurchasing = overviewPurchases.filter(item =>
+            purchases.includesDate((item.date || item.created_at || '').slice(0, 10)) && matchesFinanceRequestSearch(item, q));
+        const searchFilteredReimbursement = overviewReimbursements.filter(item =>
+            reimbursements.includesDate((item.date || item.created_at || '').slice(0, 10)) && matchesFinanceRequestSearch(item, q));
 
         return (
             <View>
-                {/* 1. Hero Overview Clean Card */}
                 <FinanceHeroOverviewCard
-                    embedded={false}
-                    monthLabel={dateFilterType === 'month' ? formatMonthYear(selectedMonth) : 'Current View'}
-                    totalPaid={purchasingCashPaid + reimbursementCashPaid}
+                    month={selectedMonth}
+                    selectedPeriod={overviewPeriod}
+                    onPeriodChange={setOverviewPeriod}
+                    totalPaid={totalPaid}
                     totalCommitted={totalPaid + outstandingAmount}
-                    lastMonthPaid={77000}
-                    outstandingAmount={outstandingAmount}
-                    outstandingCount={outstandingCount}
-                    reimburseAmount={rStats_v.pending.amount}
-                    reimburseCount={rStats_v.pending.count}
-                    transactions={overviewTransactions}
-                    onSelectSegment={(segment) => setActiveSegment(segment as any)}
+                    paidByDay={paidByDay}
+                    formatAmount={formatOverviewAmount}
+                    loading={overviewLoading}
+                    unavailable={overviewLoading && !!loadError}
                 />
+
+                {!historyReady && !overviewLoading && (
+                    <Text style={{ color: textColor, opacity: 0.65, marginVertical: 8 }}>
+                        Totals reflect the transactions loaded so far.
+                    </Text>
+                )}
 
                 {/* 2. Stat Cards */}
                 {renderSummaryCards(summaryCards_v.map((card, idx) => (
                     <FinanceSummaryCard
                         key={idx}
+                        loading={overviewLoading && card.segment !== 'funding'}
                         icon={card.icon as any}
                         iconColor={card.color}
                         value={card.value}
@@ -2785,46 +2799,47 @@ export default function FinanceScreen() {
                 )), true)}
 
 
-                {/* 3 & 4. Recent Purchasing & Reimbursement */}
-                <View style={s.activitySection}>
-                    <TouchableOpacity style={s.subSectionHeader} onPress={() => setActiveSegment('purchasing')}>
-                        <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Purchasing</Text>
-                        <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
-                    </TouchableOpacity>
-                    <View style={s.activityList}>
-                        {searchFilteredPurchasing.length > 0 ? (
-                            <>
-                                {showFinanceTable && renderFinanceTableRow()}
-                                {sortFinanceTableItems(searchFilteredPurchasing.slice(0, 3)).map(item => (
-                                    <View key={item.id}>{renderActivityItem(item, 'purchasing', false)}</View>
-                                ))}
-                            </>
-                        ) : (
-                            <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
-                                <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent purchasing requests</Text>
-                            </View>
-                        )}
-                    </View>
+                {!overviewLoading && (
+                    <View style={s.activitySection}>
+                        <TouchableOpacity style={s.subSectionHeader} onPress={() => setActiveSegment('purchasing')}>
+                            <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Purchasing</Text>
+                            <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
+                        </TouchableOpacity>
+                        <View style={s.activityList}>
+                            {searchFilteredPurchasing.length > 0 ? (
+                                <>
+                                    {showFinanceTable && renderFinanceTableRow()}
+                                    {sortFinanceTableItems(searchFilteredPurchasing.slice(0, 3)).map(item => (
+                                        <View key={item.id}>{renderActivityItem(item, 'purchasing', false)}</View>
+                                    ))}
+                                </>
+                            ) : (
+                                <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
+                                    <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent purchasing requests</Text>
+                                </View>
+                            )}
+                        </View>
 
-                    <TouchableOpacity style={[s.subSectionHeader, { marginTop: 24 }]} onPress={() => setActiveSegment('reimbursement')}>
-                        <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Reimbursement</Text>
-                        <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
-                    </TouchableOpacity>
-                    <View style={s.activityList}>
-                        {searchFilteredReimbursement.length > 0 ? (
-                            <>
-                                {showFinanceTable && renderFinanceTableRow()}
-                                {sortFinanceTableItems(searchFilteredReimbursement.slice(0, 3)).map(item => (
-                                    <View key={item.id}>{renderActivityItem(item, 'reimbursement', false)}</View>
-                                ))}
-                            </>
-                        ) : (
-                            <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
-                                <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent reimbursement claims</Text>
-                            </View>
-                        )}
+                        <TouchableOpacity style={[s.subSectionHeader, { marginTop: 24 }]} onPress={() => setActiveSegment('reimbursement')}>
+                            <Text style={[s.subSectionTitle, { color: textColor }]}>Recent Reimbursement</Text>
+                            <PlatformIcon name="chevron.right" size={14} tintColor={isDark ? '#A1A1A6' : '#8E8E93'} style={{ marginLeft: 8 }} />
+                        </TouchableOpacity>
+                        <View style={s.activityList}>
+                            {searchFilteredReimbursement.length > 0 ? (
+                                <>
+                                    {showFinanceTable && renderFinanceTableRow()}
+                                    {sortFinanceTableItems(searchFilteredReimbursement.slice(0, 3)).map(item => (
+                                        <View key={item.id}>{renderActivityItem(item, 'reimbursement', false)}</View>
+                                    ))}
+                                </>
+                            ) : (
+                                <View style={[s.emptyRecentCard, { backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.025)', borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)' }]}>
+                                    <Text style={[s.emptyRecentText, { color: subtextColor }]}>No recent reimbursement claims</Text>
+                                </View>
+                            )}
+                        </View>
                     </View>
-                </View>
+                )}
             </View>
         );
     };
@@ -2841,16 +2856,26 @@ export default function FinanceScreen() {
                 />
             );
         }
-        const usesRequestHistory = ['overview', 'purchasing', 'reimbursement'].includes(activeSegment);
-        const now = new Date();
-        const needsOlderHistory = dateFilterType !== 'month'
-            || selectedMonth.getFullYear() !== now.getFullYear()
-            || selectedMonth.getMonth() !== now.getMonth();
+        if (activeSegment === 'overview') return renderBody(!hasFinanceData && !loadedRequestPeriods.length);
         if (usesRequestHistory) {
-            const waitingForData = !hasFinanceData || (!historyReady && needsOlderHistory);
-            return waitingForData
-                ? (activeSegment !== 'overview' && renderControlRow())
-                : renderBody();
+            const selectedMonthLoad = monthLoad?.key === monthKey ? monthLoad : null;
+            const waitingForData = shouldLoadMonth
+                ? !selectedMonthLoad || !!selectedMonthLoad.error
+                : dateFilterType === 'month' ? !hasSelectedMonth : !hasFinanceData && !loadedRequestPeriods.length;
+            if (!waitingForData) return renderBody();
+
+            const error = shouldLoadMonth ? selectedMonthLoad?.error : loadError;
+            return (
+                <>
+                    {renderFilterCards(activeSegment === 'purchasing' ? purchasingStats : reimbursementStats, true)}
+                    {renderControlRow()}
+                    {error && (
+                        <Text style={{ color: textColor, opacity: 0.65, paddingVertical: 12 }}>
+                            Transactions unavailable for this period.
+                        </Text>
+                    )}
+                </>
+            );
         }
         const iconName = filteredFinanceSegments.find(seg => seg.id === activeSegment)?.icon || 'creditcard.fill';
         const scopeLabel = activeScope === 'me' ? 'Personal' : 'Team';
@@ -2876,17 +2901,25 @@ export default function FinanceScreen() {
         return renderBody();
     };
 
-    const financeLoading = isLoading || (!hasFinanceData && !loadError);
+    const showMonthStatus = usesRequestHistory && dateFilterType === 'month';
+    const activeMonthLoad = monthLoad?.key === monthKey ? monthLoad : null;
+    const waitingForOverviewHistory = activeSegment === 'overview' && !historyReady;
+    const activeLoadError = waitingForOverviewHistory ? loadError : showMonthStatus
+        ? (shouldLoadMonth ? activeMonthLoad?.error : hasSelectedMonth ? null : loadError)
+        : loadError;
+    const financeLoading = waitingForOverviewHistory ? !loadError && (isLoading || !hasFinanceData) : showMonthStatus
+        ? !historyReady && !(shouldLoadMonth ? activeMonthLoad : hasSelectedMonth || loadError)
+        : isLoading || (!hasFinanceData && !loadError);
     const [showFinanceLoaded, setShowFinanceLoaded] = useState(false);
     useEffect(() => {
-        if (financeLoading || loadError || !historyReady) {
+        if (financeLoading || activeLoadError || !historyReady) {
             setShowFinanceLoaded(false);
             return;
         }
         setShowFinanceLoaded(true);
         const timeout = setTimeout(() => setShowFinanceLoaded(false), 1600);
         return () => clearTimeout(timeout);
-    }, [financeLoading, loadError, historyReady]);
+    }, [financeLoading, activeLoadError, historyReady]);
 
     // Gate the entire Finance surface, including detail panes and every modal.
     // The gate takes effect in the logout render, before cleanup effects run.
@@ -2901,21 +2934,18 @@ export default function FinanceScreen() {
         );
     }
 
-    const pStats_v = purchasingStats;
-    const rStats_v = reimbursementStats;
-
-    const financeLoadStatus = (
+    const financeLoadStatus = (financeLoading || activeLoadError || showFinanceLoaded) && (
         <View style={isDesktopWeb ? undefined : s.headerLoadingIndicator}>
             {financeLoading ? (
                 <ActivityIndicator size="small" color="#159957" accessibilityLabel="Loading Finance" />
-            ) : loadError ? (
+            ) : activeLoadError ? (
                 <TouchableOpacity
                     accessibilityRole="button"
                     accessibilityLabel="Reload Finance"
-                    accessibilityHint={loadError}
+                    accessibilityHint={activeLoadError}
                     style={isDesktopWeb ? [s.headerActionCircle, tableToolbarSurface(isDark)] : undefined}
                     hitSlop={8}
-                    onPress={() => void refreshData()}
+                    onPress={() => shouldLoadMonth ? setMonthRetry(retry => retry + 1) : void refreshData()}
                 >
                     <Ionicons name="reload" size={16} color={textColor} />
                 </TouchableOpacity>
@@ -3027,15 +3057,13 @@ export default function FinanceScreen() {
                     showBack
                     actions={isAuthenticated ? actions : undefined}
                     primaryActionBgColor="#159957"
+                    actionLeadingComponent={isAuthenticated ? financeLoadStatus : undefined}
                     centerComponent={
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
-                            {financeLoadStatus}
-                            <SegmentedControl
+                        <SegmentedControl
                             segments={filteredFinanceSegments}
                             activeSegment={activeSegment}
                             onSegmentChange={(id) => setActiveSegment(id as any)}
-                            />
-                        </View>
+                        />
                     }
                 />
             )}
@@ -3098,6 +3126,7 @@ export default function FinanceScreen() {
                                         }}
                                         request={payTarget.item || null}
                                         fundingSources={fundingSources}
+                                        amountSettings={amountSettings}
                                         onConfirm={handlePayConfirm}
                                         isEmbedded={true}
                                     />
@@ -3335,7 +3364,7 @@ export default function FinanceScreen() {
                 }}
                 type={actionModalType || 'approve'}
                 request={actionTarget?.item || null}
-                fixedApprovalAmount={actionTarget?.moduleType === 'reimbursement'}
+                amountSettings={amountSettings}
                 onConfirm={handleFinanceActionConfirm}
             />
 
@@ -3347,6 +3376,7 @@ export default function FinanceScreen() {
                 }}
                 request={payTarget?.item || null}
                 fundingSources={fundingSources}
+                amountSettings={amountSettings}
                 onConfirm={handlePayConfirm}
             />
 

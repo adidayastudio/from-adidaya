@@ -16,45 +16,20 @@ import { useTheme } from '@/context/ThemeContext';
 import { PlatformIcon } from '@/components/ui/PlatformIcon';
 import * as Haptics from 'expo-haptics';
 
-export type FinancePeriodType = 'this_month' | '3_months' | '1_year' | 'all_time';
-
-interface BarItem {
-    label: string;
-    value: number;
-    active: boolean;
-    dateKey?: string;
-    align?: 'start' | 'middle' | 'end';
-}
-
-export interface FinanceHeroTransactionItem {
-    date: string;
-    amount?: number;
-    paidAmount?: number;
-    totalAmount?: number;
-    statusTag?: string;
-    status?: string;
-}
+import { buildFinanceOverviewBars, FinancePeriodType, getFinanceOverviewRange } from '@/lib/financeOverview';
 
 interface FinanceHeroOverviewCardProps {
-    monthLabel?: string;
+    month: Date;
     totalPaid: number;
     totalCommitted: number;
-    lastMonthPaid?: number;
-    outstandingAmount: number;
-    outstandingCount: number;
-    reimburseAmount?: number;
-    reimburseCount?: number;
-    selectedPeriod?: FinancePeriodType;
-    transactions?: FinanceHeroTransactionItem[];
-    onPeriodChange?: (period: FinancePeriodType) => void;
-    onSelectSegment?: (segment: 'purchasing' | 'reimbursement' | 'reports') => void;
+    selectedPeriod: FinancePeriodType;
+    paidByDay: ReadonlyMap<string, number>;
+    onPeriodChange: (period: FinancePeriodType) => void;
+    formatAmount: (amount: number) => string;
+    loading?: boolean;
+    unavailable?: boolean;
     embedded?: boolean;
 }
-
-const formatCurrency = (val: number) => {
-    if (isNaN(val) || val === null || val === undefined) return 'Rp0';
-    return `Rp${Math.round(val).toLocaleString('id-ID')}`;
-};
 
 const formatCompact = (val: number) => {
     if (isNaN(val) || val === null || val === undefined || val === 0) return '0';
@@ -64,36 +39,16 @@ const formatCompact = (val: number) => {
     return val.toString();
 };
 
-const parseTxDate = (dStr?: string): { year: number; month: number; day: number } | null => {
-    if (!dStr) return null;
-    const clean = dStr.split('T')[0];
-    const parts = clean.split('-');
-    if (parts.length === 3) {
-        const y = parseInt(parts[0], 10);
-        const m = parseInt(parts[1], 10) - 1; // 0-indexed
-        const d = parseInt(parts[2], 10);
-        if (!isNaN(y) && !isNaN(m) && !isNaN(d)) return { year: y, month: m, day: d };
-    }
-    const dt = new Date(dStr);
-    if (!isNaN(dt.getTime())) {
-        return { year: dt.getFullYear(), month: dt.getMonth(), day: dt.getDate() };
-    }
-    return null;
-};
-
 export function FinanceHeroOverviewCard({
-    monthLabel = 'Oct 2026',
-    totalPaid = 0,
-    totalCommitted = 0,
-    lastMonthPaid = 0,
-    outstandingAmount = 0,
-    outstandingCount = 0,
-    reimburseAmount = 0,
-    reimburseCount = 0,
-    selectedPeriod: externalPeriod,
-    transactions = [],
+    month,
+    totalPaid,
+    totalCommitted,
+    selectedPeriod: activePeriod,
+    paidByDay,
     onPeriodChange,
-    onSelectSegment,
+    formatAmount,
+    loading = false,
+    unavailable = false,
     embedded = false,
 }: FinanceHeroOverviewCardProps) {
     const { resolvedTheme } = useTheme();
@@ -103,34 +58,8 @@ export function FinanceHeroOverviewCard({
     const subtextColor = 'rgba(255, 255, 255, 0.75)';
     const gridLineColor = 'rgba(255, 255, 255, 0.15)';
 
-    const [currentPeriod, setCurrentPeriod] = useState<FinancePeriodType>(externalPeriod || 'this_month');
-    const activePeriod = externalPeriod || currentPeriod;
-
-    // Interactive clicked bar index for tooltip
     const [selectedBarIndex, setSelectedBarIndex] = useState<number | null>(null);
-
-    const targetDate = useMemo(() => {
-        const now = new Date();
-        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-        let year = now.getFullYear();
-        let month = now.getMonth();
-
-        if (monthLabel && monthLabel !== 'Current View') {
-            const parts = monthLabel.trim().split(' ');
-            const mIdx = monthNames.findIndex(m => parts[0]?.toLowerCase().startsWith(m));
-            if (mIdx >= 0) month = mIdx;
-            if (parts[1]) {
-                const y = parseInt(parts[1], 10);
-                if (!isNaN(y)) year = y;
-            }
-        }
-        return { year, month };
-    }, [monthLabel]);
-
-    const shortMonth = useMemo(() => {
-        const monthNamesShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        return monthNamesShort[targetDate.month] || 'Oct';
-    }, [targetDate.month]);
+    const shortMonth = month.toLocaleDateString('en-US', { month: 'short' });
 
     const periodOptions: { id: FinancePeriodType; menuLabel: string; shortLabel: string }[] = useMemo(() => [
         { id: 'this_month', menuLabel: 'This Month', shortLabel: shortMonth },
@@ -171,250 +100,15 @@ export function FinanceHeroOverviewCard({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             }
             setSelectedBarIndex(null);
-            setCurrentPeriod(selected.id);
-            onPeriodChange?.(selected.id);
+            onPeriodChange(selected.id);
         }
     };
 
-    // Calculate dynamic days in current month (28, 29, 30, or 31)
-    const daysInCurrentMonth = useMemo(() => {
-        return new Date(targetDate.year, targetDate.month + 1, 0).getDate();
-    }, [targetDate]);
-
-    // Dynamic chart data generation per period
-    const { barsData, maxVal, displayAmount, displayCommitted } = useMemo(() => {
-        const monthNamesShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const { year: currYear, month: currMonthIdx } = targetDate;
-
-        const getItemPaid = (t: FinanceHeroTransactionItem) => {
-            if (typeof t.paidAmount === 'number') return t.paidAmount;
-            if (t.statusTag === 'paid' || t.status === 'Paid') return Number(t.amount ?? t.totalAmount ?? 0);
-            return 0;
-        };
-
-        const getItemTotal = (t: FinanceHeroTransactionItem) => {
-            return Number(t.totalAmount ?? t.amount ?? 0);
-        };
-
-        if (activePeriod === '3_months') {
-            // 3 Months: 13 weekly buckets ending at the target month
-            const weeks: BarItem[] = [];
-            const endDate = new Date(currYear, currMonthIdx + 1, 0);
-            let periodPaid = 0;
-            let periodCommitted = 0;
-
-            for (let w = 0; w < 13; w++) {
-                const wStart = new Date(endDate);
-                wStart.setDate(wStart.getDate() - (12 - w) * 7 - 6);
-                const wEnd = new Date(endDate);
-                wEnd.setDate(wEnd.getDate() - (12 - w) * 7);
-
-                let weekVal = 0;
-                transactions.forEach(t => {
-                    const parsed = parseTxDate(t.date);
-                    if (parsed) {
-                        const txDate = new Date(parsed.year, parsed.month, parsed.day);
-                        if (txDate >= wStart && txDate <= wEnd) {
-                            const pVal = getItemPaid(t);
-                            const tVal = getItemTotal(t);
-                            weekVal += pVal;
-                            periodPaid += pVal;
-                            periodCommitted += tVal;
-                        }
-                    }
-                });
-
-                let lbl = '';
-                let align: 'start' | 'middle' | 'end' = 'middle';
-                if (w === 0) {
-                    lbl = monthNamesShort[(currMonthIdx - 2 + 12) % 12];
-                    align = 'start';
-                } else if (w === 4) {
-                    lbl = monthNamesShort[(currMonthIdx - 1 + 12) % 12];
-                } else if (w === 8) {
-                    lbl = monthNamesShort[currMonthIdx];
-                } else if (w === 12) {
-                    lbl = 'Now';
-                    align = 'end';
-                }
-
-                weeks.push({
-                    label: lbl,
-                    value: weekVal,
-                    active: false,
-                    align,
-                });
-            }
-
-            const maxBar = Math.max(...weeks.map(b => b.value), 0);
-            const dynamicMax = maxBar > 0 ? Math.ceil(maxBar * 1.25) : 100000;
-
-            return {
-                displayAmount: periodPaid > 0 ? periodPaid : totalPaid,
-                displayCommitted: periodCommitted > 0 ? periodCommitted : totalCommitted,
-                maxVal: dynamicMax,
-                barsData: weeks,
-            };
-        } else if (activePeriod === '1_year') {
-            // 1 Year: Rolling 12 months ending at target month
-            const items: BarItem[] = [];
-            let periodPaid = 0;
-            let periodCommitted = 0;
-
-            for (let i = 0; i < 12; i++) {
-                const targetMIdx = (currMonthIdx - 11 + i + 120) % 12;
-                const targetY = currYear - (currMonthIdx - 11 + i < 0 ? 1 : 0);
-                const mName = monthNamesShort[targetMIdx];
-                const isLatest = i === 11;
-
-                let monthVal = 0;
-                transactions.forEach(t => {
-                    const parsed = parseTxDate(t.date);
-                    if (parsed && parsed.year === targetY && parsed.month === targetMIdx) {
-                        const pVal = getItemPaid(t);
-                        const tVal = getItemTotal(t);
-                        monthVal += pVal;
-                        periodPaid += pVal;
-                        periodCommitted += tVal;
-                    }
-                });
-
-                let label = '';
-                let align: 'start' | 'middle' | 'end' = 'middle';
-                if (i === 0) {
-                    label = mName;
-                    align = 'start';
-                } else if (isLatest) {
-                    label = mName;
-                    align = 'end';
-                } else if (i % 2 === 0) {
-                    label = mName;
-                }
-
-                items.push({
-                    label,
-                    value: monthVal,
-                    active: false,
-                    align,
-                });
-            }
-
-            const maxBar = Math.max(...items.map(b => b.value), 0);
-            const dynamicMax = maxBar > 0 ? Math.ceil(maxBar * 1.25) : 100000;
-
-            return {
-                displayAmount: periodPaid > 0 ? periodPaid : totalPaid,
-                displayCommitted: periodCommitted > 0 ? periodCommitted : totalCommitted,
-                maxVal: dynamicMax,
-                barsData: items,
-            };
-        } else if (activePeriod === 'all_time') {
-            // All Time: Months YTD from Jan to target month
-            const monthsYTD = monthNamesShort.slice(0, currMonthIdx + 1);
-            let periodPaid = 0;
-            let periodCommitted = 0;
-
-            const items: BarItem[] = monthsYTD.map((m, idx) => {
-                const isLatest = idx === monthsYTD.length - 1;
-                let monthVal = 0;
-                transactions.forEach(t => {
-                    const parsed = parseTxDate(t.date);
-                    if (parsed && parsed.year === currYear && parsed.month === idx) {
-                        const pVal = getItemPaid(t);
-                        const tVal = getItemTotal(t);
-                        monthVal += pVal;
-                        periodPaid += pVal;
-                        periodCommitted += tVal;
-                    }
-                });
-
-                let align: 'start' | 'middle' | 'end' = 'middle';
-                if (idx === 0) align = 'start';
-                else if (isLatest) align = 'end';
-
-                return {
-                    label: m,
-                    value: monthVal,
-                    active: false,
-                    align,
-                };
-            });
-
-            const maxBar = Math.max(...items.map(b => b.value), 0);
-            const dynamicMax = maxBar > 0 ? Math.ceil(maxBar * 1.25) : 100000;
-
-            return {
-                displayAmount: periodPaid > 0 ? periodPaid : totalPaid,
-                displayCommitted: periodCommitted > 0 ? periodCommitted : totalCommitted,
-                maxVal: dynamicMax,
-                barsData: items,
-            };
-        }
-
-        // Default 'this_month': Exact 1..N days in target month
-        const days: BarItem[] = [];
-        const totalDays = daysInCurrentMonth;
-        let monthPaid = 0;
-        let monthCommitted = 0;
-
-        for (let d = 1; d <= totalDays; d++) {
-            let dayVal = 0;
-            transactions.forEach(t => {
-                const parsed = parseTxDate(t.date);
-                if (parsed && parsed.year === currYear && parsed.month === currMonthIdx && parsed.day === d) {
-                    const pVal = getItemPaid(t);
-                    const tVal = getItemTotal(t);
-                    dayVal += pVal;
-                    monthPaid += pVal;
-                    monthCommitted += tVal;
-                }
-            });
-
-            let label = '';
-            let align: 'start' | 'middle' | 'end' = 'middle';
-            if (d === 1) {
-                label = `1 ${shortMonth}`;
-                align = 'start';
-            } else if (d === 8) {
-                label = `8 ${shortMonth}`;
-            } else if (d === 15) {
-                label = `15 ${shortMonth}`;
-            } else if (d === 22) {
-                label = `22 ${shortMonth}`;
-            } else if (d === totalDays) {
-                label = `${totalDays} ${shortMonth}`;
-                align = 'end';
-            }
-
-            days.push({
-                label,
-                value: dayVal,
-                active: false,
-                align,
-                dateKey: `${d} ${shortMonth}`,
-            });
-        }
-
-        const maxBar = Math.max(...days.map(b => b.value), 0);
-        let dynamicMax = 100000;
-        if (maxBar > 0) {
-            const power = Math.pow(10, Math.floor(Math.log10(maxBar)));
-            const ratio = maxBar / power;
-            let factor = 10;
-            if (ratio <= 1.2) factor = 1.5;
-            else if (ratio <= 2.5) factor = 3;
-            else if (ratio <= 5) factor = 6;
-            else factor = 12;
-            dynamicMax = Math.ceil(factor * power);
-        }
-
-        return {
-            displayAmount: totalPaid > 0 ? totalPaid : monthPaid,
-            displayCommitted: totalCommitted > 0 ? totalCommitted : monthCommitted,
-            maxVal: dynamicMax,
-            barsData: days,
-        };
-    }, [activePeriod, transactions, targetDate, totalPaid, totalCommitted, daysInCurrentMonth, shortMonth]);
+    const barsData = useMemo(
+        () => buildFinanceOverviewBars(getFinanceOverviewRange(month, activePeriod), activePeriod, loading ? new Map() : paidByDay),
+        [month, activePeriod, paidByDay, loading],
+    );
+    const maxVal = Math.max(1, ...barsData.map(bar => bar.value)) * 1.25;
 
     const [cardInnerWidth, setCardInnerWidth] = useState<number>(335);
 
@@ -434,14 +128,13 @@ export function FinanceHeroOverviewCard({
     const stepX = plotWidth / barsData.length;
     const barWidth = Math.max(3.5, Math.min(13, stepX * 0.58));
 
-    const defaultActiveIndex = barsData.findIndex(b => b.active);
-    const activeIndex = selectedBarIndex !== null ? selectedBarIndex : defaultActiveIndex;
+    const activeIndex = selectedBarIndex ?? -1;
     const activeX = activeIndex >= 0 ? yAxisWidth + activeIndex * stepX + (stepX - barWidth) / 2 : 0;
     const activeValue = activeIndex >= 0 ? barsData[activeIndex]?.value || 0 : 0;
     const activeH = activeIndex >= 0 ? Math.max(4, (activeValue / maxVal) * plotHeight) : 0;
 
-    const formattedAmount = formatCurrency(displayAmount);
-    const formattedCommitted = formatCurrency(displayCommitted);
+    const formattedAmount = loading ? '—' : formatAmount(totalPaid);
+    const formattedCommitted = formatAmount(totalCommitted);
 
     // Dynamic hero font size based on length
     const heroFontSize = useMemo(() => {
@@ -519,7 +212,7 @@ export function FinanceHeroOverviewCard({
                     adjustsFontSizeToFit={true}
                     minimumFontScale={0.65}
                 >
-                    of {formattedCommitted} committed
+                    {unavailable ? 'Transactions unavailable' : loading ? 'Loading transaction history…' : `of ${formattedCommitted} committed`}
                 </Text>
             </View>
 
@@ -538,7 +231,7 @@ export function FinanceHeroOverviewCard({
                     >
                         <View style={styles.activeTagBadge}>
                             <Text style={styles.activeTagText}>
-                                {formatCurrency(activeValue)}
+                                {formatAmount(activeValue)}
                             </Text>
                         </View>
                     </View>
@@ -603,7 +296,7 @@ export function FinanceHeroOverviewCard({
 
                     {/* Bars */}
                     {barsData.map((b, i) => {
-                        const isBarActive = selectedBarIndex !== null ? selectedBarIndex === i : b.active;
+                        const isBarActive = selectedBarIndex === i;
                         const x = yAxisWidth + i * stepX + (stepX - barWidth) / 2;
                         const h = b.value > 0 ? Math.max(5, (b.value / maxVal) * plotHeight) : 3;
                         const y = plotTop + plotHeight - h;
@@ -658,13 +351,6 @@ export function FinanceHeroOverviewCard({
                 </View>
             </View>
 
-            {/* Bottom Row: Good control Pill */}
-            <View style={styles.bottomRow}>
-                <View style={styles.controlPill}>
-                    <View style={styles.controlDot} />
-                    <Text style={styles.controlText}>Good control</Text>
-                </View>
-            </View>
         </View>
     );
 }
@@ -675,7 +361,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 20,
         paddingTop: 20,
         paddingBottom: 20,
-        height: 260,
+        height: 220,
         justifyContent: 'space-between',
         overflow: 'hidden',
         position: 'relative',
@@ -733,32 +419,6 @@ const styles = StyleSheet.create({
         fontSize: 12.5,
         fontWeight: '600',
         marginTop: 2,
-    },
-    bottomRow: {
-        marginTop: 10,
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    controlPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.22)',
-        paddingHorizontal: 12,
-        paddingVertical: 5.5,
-        borderRadius: 14,
-        gap: 6,
-    },
-    controlDot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: '#FFFFFF',
-    },
-    controlText: {
-        fontSize: 11.5,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        letterSpacing: 0.1,
     },
     periodDropdownPill: {
         flexDirection: 'row',

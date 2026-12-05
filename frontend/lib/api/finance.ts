@@ -1,7 +1,7 @@
 import { financePaymentRecords, validateFinancePayments } from '../financePayments';
 import { assertFinanceMutation, assertSuperadminFinanceEdit } from '@/lib/financeAccess';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fetchOrganizationDepartments, getFinanceCategories, getFinanceDocumentRules } from './financeSetup';
+import { fetchOrganizationDepartments, getFinanceCategories, getFinanceDocumentRules, getFinanceGeneralSettings, roundFinanceAmount } from './financeSetup';
 import { formatPurchasingReference, formatPurchasingShortReference, readPurchasingNotes, writePurchasingNotes } from '../financeRequestPresentation';
 import { supabase } from '../supabase';
 import { decode } from 'base64-arraybuffer';
@@ -269,6 +269,21 @@ async function fetchFinancePages<T>(fetchPage: (from: number, to: number) => Pro
     }
 }
 
+interface FinanceRequestLoadOptions {
+    beforeDate?: string;
+    requestId?: string;
+    documentRules?: ReturnType<typeof getFinanceDocumentRules>;
+    departments?: ReturnType<typeof fetchOrganizationDepartments>;
+}
+
+async function fetchFinanceProfiles(userIds: string[]) {
+    if (!userIds.length) return new Map<string, any>();
+    const { data } = await supabase.from('profiles')
+        .select('id, full_name, avatar_url, nickname')
+        .in('id', userIds);
+    return new Map<string, any>((data ?? []).map(profile => [profile.id, profile]));
+}
+
 async function fetchFinanceRequestHistory(
     table: 'purchasing_requests' | 'reimbursement_requests',
     columns: string[],
@@ -277,6 +292,8 @@ async function fetchFinanceRequestHistory(
     isTeam: boolean,
     projectId?: string,
     fromDate?: string,
+    beforeDate?: string,
+    requestId?: string,
 ) {
     for (const [index, selection] of columns.entries()) {
         try {
@@ -285,7 +302,11 @@ async function fetchFinanceRequestHistory(
                     .order('created_at', { ascending: false })
                     .order('id', { ascending: false });
                 if (fromDate) query = query.gte('date', fromDate);
+                if (beforeDate) {
+                    query = fromDate ? query.lt('date', beforeDate) : query.or(`date.lt.${beforeDate},date.is.null`);
+                }
                 if (projectId) query = query.eq('project_id', projectId);
+                if (requestId) query = query.eq('id', requestId);
                 if (!isTeam) query = query.eq(ownerColumn, userId);
                 return query.range(from, to);
             });
@@ -297,61 +318,58 @@ async function fetchFinanceRequestHistory(
     return [];
 }
 
-export async function fetchPurchasingRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string) {
+export async function fetchPurchasingRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string, options?: FinanceRequestLoadOptions) {
     let data = await fetchFinanceRequestHistory(
         'purchasing_requests',
         [PURCHASING_COLUMNS, '*, project:projects(id, project_name, project_code, project_number), items:purchasing_items(*)', '*'],
-        'created_by', userId, isTeam, projectId, fromDate,
+        'created_by', userId, isTeam, projectId, fromDate, options?.beforeDate, options?.requestId,
     );
 
     if (!data || data.length === 0) return [];
-    // Fallback request queries omit nested invoices. Retrieve those rows separately
-    // so older requests with only the first path on the parent retain every file.
-    const missingInvoiceIds = data.filter((request: any) => !Array.isArray(request.invoices)).map((request: any) => request.id);
-    if (missingInvoiceIds.length) {
-        const invoicesByRequest = new Map<string, any[]>();
-        for (let offset = 0; offset < missingInvoiceIds.length; offset += 100) {
-            const ids = missingInvoiceIds.slice(offset, offset + 100);
-            try {
-                const invoiceRows = await fetchFinancePages<any>((from, to) => supabase.from('purchasing_invoices')
-                    .select('*').in('request_id', ids).order('created_at', { ascending: true })
-                    .order('id', { ascending: true }).range(from, to));
-                for (const invoice of invoiceRows) {
-                    const files = invoicesByRequest.get(invoice.request_id) || [];
-                    files.push(invoice);
-                    invoicesByRequest.set(invoice.request_id, files);
-                }
-            } catch (error) {
-                console.warn('Unable to load purchasing attachments:', error);
-            }
-        }
-        data = data.map(request => Array.isArray(request.invoices) ? request
-            : { ...request, invoices: invoicesByRequest.get(request.id) || [] });
-    }
-    // Fetch profiles manually to avoid PostgREST PGRST200 join errors
-    const userIds = Array.from(new Set((data || []).map((r: any) => r.created_by).filter(Boolean)));
-    const profileMap = new Map<string, any>();
-    if (userIds.length > 0) {
-        const { data: profiles } = await supabase
-            .from('profiles')
-            .select('id, full_name, avatar_url, nickname')
-            .in('id', userIds);
-        if (profiles) {
-            profiles.forEach((p: any) => profileMap.set(p.id, p));
-        }
-    }
-    
-    const [departments, documentRules, categories] = await Promise.all([
-        fetchOrganizationDepartments(),
-        getFinanceDocumentRules(),
+    const userIds = Array.from(new Set<string>(data.map(request => request.created_by).filter(Boolean)));
+    const metadata = Promise.all([
+        fetchFinanceProfiles(userIds),
+        options?.departments ?? fetchOrganizationDepartments(),
+        options?.documentRules ?? getFinanceDocumentRules(),
         getFinanceCategories(),
+        AsyncStorage.getItem('forma_finance_consolidations_v1').catch(() => null),
+    ]);
+
+    const hydrateInvoices = async () => {
+        // Fallback request queries omit nested invoices. Retrieve those rows separately
+        // so older requests with only the first path on the parent retain every file.
+        const missingInvoiceIds = data.filter((request: any) => !Array.isArray(request.invoices)).map((request: any) => request.id);
+        if (missingInvoiceIds.length) {
+            const invoicesByRequest = new Map<string, any[]>();
+            for (let offset = 0; offset < missingInvoiceIds.length; offset += 100) {
+                const ids = missingInvoiceIds.slice(offset, offset + 100);
+                try {
+                    const invoiceRows = await fetchFinancePages<any>((from, to) => supabase.from('purchasing_invoices')
+                        .select('*').in('request_id', ids).order('created_at', { ascending: true })
+                        .order('id', { ascending: true }).range(from, to));
+                    for (const invoice of invoiceRows) {
+                        const files = invoicesByRequest.get(invoice.request_id) || [];
+                        files.push(invoice);
+                        invoicesByRequest.set(invoice.request_id, files);
+                    }
+                } catch (error) {
+                    console.warn('Unable to load purchasing attachments:', error);
+                }
+            }
+            data = data.map(request => Array.isArray(request.invoices) ? request
+                : { ...request, invoices: invoicesByRequest.get(request.id) || [] });
+        }
+    };
+
+    const [[profileMap, departments, documentRules, categories, rawConsolidations]] = await Promise.all([
+        metadata,
+        hydrateInvoices(),
     ]);
     const departmentMap = new Map(departments.map(department => [department.id, department]));
 
     // Read active consolidations to reflect requester-facing status (Consolidated / Paying / Paid)
     const requestConsolidationMap = new Map<string, { consolidationId: string; consolidationDocNumber: string; consolidationStatus: string }>();
     try {
-        const rawConsolidations = await AsyncStorage.getItem('forma_finance_consolidations_v1');
         if (rawConsolidations) {
             const parsedConsolidations = JSON.parse(rawConsolidations);
             (parsedConsolidations || []).forEach((c: any) => {
@@ -537,8 +555,18 @@ export async function createPurchasingRequest(userId: string, payload: Purchasin
     return request;
 }
 
+async function normalizeFinanceApprovalAmount(value: number | string) {
+    const settings = await getFinanceGeneralSettings();
+    const amount = roundFinanceAmount(Number(value), settings.decimalPrecision, settings.roundingMethod);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid approved amount.');
+    return amount;
+}
+
 export async function updatePurchasingStatus(id: string, updates: any) {
     await assertFinanceMutation('purchasing', id, updates);
+    if (String(updates.approval_status || '').toUpperCase() === 'APPROVED' && updates.approved_amount != null) {
+        updates = { ...updates, approved_amount: await normalizeFinanceApprovalAmount(updates.approved_amount) };
+    }
     const { error } = await supabase.from('purchasing_requests').update(updates).eq('id', id);
     if (error) throw error;
     return true;
@@ -571,23 +599,27 @@ async function readFinanceEditNotes(type: 'purchasing' | 'reimbursement', id: st
 
 async function readAdminEditState(type: 'purchasing' | 'reimbursement', id: string) {
     await assertSuperadminFinanceEdit();
-    const columns = type === 'purchasing' ? 'approval_status,financial_status,notes' : 'status,notes';
+    const columns = type === 'purchasing' ? 'approval_status,financial_status,notes,approved_amount' : 'status,notes,approved_amount';
     const { data, error } = await supabase.from(type === 'purchasing' ? 'purchasing_requests' : 'reimbursement_requests')
         .select(columns).eq('id', id).single();
     if (error) throw error;
     if (!data) throw new Error('Transaction not found.');
-    const { notes, ...workflow } = data as any;
-    return { workflow, notes };
+    const { notes, approved_amount: approvedAmount, ...workflow } = data as any;
+    return { workflow, notes, approvedAmount };
 }
 
-function applyAdminPaymentRecords(updateData: Record<string, any>, state: any, rest: any, type: 'purchasing' | 'reimbursement') {
+async function applyAdminPaymentRecords(updateData: Record<string, any>, state: any, rest: any, type: 'purchasing' | 'reimbursement') {
     if (rest.payment_records === undefined) return;
     if (!Array.isArray(rest.payment_records)) throw new Error('Invalid payment records.');
     const records = rest.payment_records;
-    const summary = validateFinancePayments(records, Number(updateData.amount));
     const approval = String(state.workflow.approval_status || state.workflow.status).toUpperCase();
-    if (records.length && !['APPROVED', 'PAID', 'PARTIALLY_PAID', 'PAYING'].includes(approval)) throw new Error('Approve this transaction before recording payments.');
-    if (['APPROVED', 'PAID', 'PARTIALLY_PAID', 'PAYING'].includes(approval)) updateData.approved_amount = Number(updateData.amount);
+    const canSetApproved = ['APPROVED', 'PAID', 'PARTIALLY_PAID', 'PAYING', 'CONSOLIDATED'].includes(approval);
+    if (records.length && !canSetApproved) throw new Error('Approve this transaction before recording payments.');
+    const approvedAmount = rest.approved_amount == null
+        ? state.approvedAmount
+        : await normalizeFinanceApprovalAmount(rest.approved_amount);
+    const summary = validateFinancePayments(records, Number((canSetApproved ? approvedAmount : null) ?? updateData.amount));
+    if (canSetApproved && rest.approved_amount != null) updateData.approved_amount = approvedAmount;
     updateData.payment_proof_url = [...new Set(records.flatMap((record: any) => record.proofs.map((proof: any) => proof.path)))].join(',') || null;
     updateData.payment_date = records.map((record: any) => record.date).sort().pop() || null;
     if (type === 'purchasing') {
@@ -641,14 +673,15 @@ export async function updatePurchasingRequest(
         });
     }
 
-    if (adminState) applyAdminPaymentRecords(updateData, adminState, rest, 'purchasing');
+    if (adminState) await applyAdminPaymentRecords(updateData, adminState, rest, 'purchasing');
 
     Object.keys(updateData).forEach(key => {
         if (updateData[key] === undefined) delete updateData[key];
     });
 
-    const { error: reqError } = await supabase.from('purchasing_requests').update(updateData).eq('id', id);
+    const { data: saved, error: reqError } = await supabase.from('purchasing_requests').update(updateData).eq('id', id).select('*').single();
     if (reqError) throw reqError;
+    if (!saved) throw new Error('The transaction was not updated. Refresh and check your access before retrying.');
 
     if (items) {
         const { error: deleteError } = await supabase.from('purchasing_items').delete().eq('request_id', id);
@@ -684,7 +717,7 @@ export async function updatePurchasingRequest(
         }
     }
 
-    return true;
+    return saved;
 }
 
 export async function updateReimburseRequest(
@@ -747,14 +780,15 @@ export async function updateReimburseRequest(
         });
     }
 
-    if (adminState) applyAdminPaymentRecords(updateData, adminState, rest, 'reimbursement');
+    if (adminState) await applyAdminPaymentRecords(updateData, adminState, rest, 'reimbursement');
 
     Object.keys(updateData).forEach(key => {
         if (updateData[key] === undefined) delete updateData[key];
     });
 
-    const { error: reqError } = await supabase.from('reimbursement_requests').update(updateData).eq('id', id);
+    const { data: saved, error: reqError } = await supabase.from('reimbursement_requests').update(updateData).eq('id', id).select('*').single();
     if (reqError) throw reqError;
+    if (!saved) throw new Error('The transaction was not updated. Refresh and check your access before retrying.');
 
     if (items) {
         const { error: deleteError } = await supabase.from('reimbursement_items').delete().eq('reimbursement_id', id);
@@ -773,7 +807,7 @@ export async function updateReimburseRequest(
         }
     }
 
-    return true;
+    return saved;
 }
 
 const paymentsInFlight = new Set<string>();
@@ -820,31 +854,20 @@ export async function payFinanceRequest(userId: string, id: string, type: 'purch
 }
 
 
-export async function fetchReimburseRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string) {
+export async function fetchReimburseRequests(userId: string, isTeam: boolean, orgPrefix: string = 'ADY', projectId?: string, fromDate?: string, options?: FinanceRequestLoadOptions) {
     const data = await fetchFinanceRequestHistory(
         'reimbursement_requests',
         [REIMBURSE_COLUMNS, '*, project:projects(id, project_name, project_code, project_number), items:reimbursement_items(*)', '*'],
-        'user_id', userId, isTeam, projectId, fromDate,
+        'user_id', userId, isTeam, projectId, fromDate, options?.beforeDate, options?.requestId,
     );
 
     if (!data || data.length === 0) return [];
 
-    // Fetch profiles manually to avoid PostgREST PGRST200 join errors
-    const userIds = Array.from(new Set((data || []).map((r: any) => r.user_id).filter(Boolean)));
-    const profileMap = new Map<string, any>();
-    if (userIds.length > 0) {
-        const { data: profiles } = await supabase
-            .from('profiles')
-            .select('id, full_name, avatar_url, nickname')
-            .in('id', userIds);
-        if (profiles) {
-            profiles.forEach((p: any) => profileMap.set(p.id, p));
-        }
-    }
-
-    const [departments, documentRules] = await Promise.all([
-        fetchOrganizationDepartments(),
-        getFinanceDocumentRules(),
+    const userIds = Array.from(new Set<string>(data.map(request => request.user_id).filter(Boolean)));
+    const [profileMap, departments, documentRules] = await Promise.all([
+        fetchFinanceProfiles(userIds),
+        options?.departments ?? fetchOrganizationDepartments(),
+        options?.documentRules ?? getFinanceDocumentRules(),
     ]);
     const departmentMap = new Map(departments.map(department => [department.id, department]));
 
@@ -987,13 +1010,17 @@ export async function createReimburseRequest(userId: string, payload: ReimburseR
 export async function updateReimburseStatus(id: string, updates: any) {
     await assertFinanceMutation('reimbursement', id, updates);
     if (String(updates.status || '').toUpperCase() === 'APPROVED') {
-        const { data: request, error: requestError } = await supabase
-            .from('reimbursement_requests')
-            .select('amount')
-            .eq('id', id)
-            .single();
-        if (requestError || !request) throw new Error('Reimbursement request not found');
-        updates = { ...updates, approved_amount: request.amount };
+        let amount = updates.approved_amount;
+        if (amount == null) {
+            const { data: request, error: requestError } = await supabase
+                .from('reimbursement_requests')
+                .select('amount, approved_amount')
+                .eq('id', id)
+                .single();
+            if (requestError || !request) throw new Error('Reimbursement request not found');
+            amount = request.approved_amount ?? request.amount;
+        }
+        updates = { ...updates, approved_amount: await normalizeFinanceApprovalAmount(amount) };
     }
     const { error } = await supabase.from('reimbursement_requests').update(updates).eq('id', id);
     if (error) throw error;
@@ -1081,7 +1108,7 @@ export async function uploadFinanceFile(file: Blob | ArrayBuffer, fileExt: strin
     // Use the existing Adidaya bucket first instead of a failing bucket lookup on every upload.
     const { error } = await supabase.storage.from('finance_attachments').upload(filePath, file, options);
     if (error) {
-        if (error.message?.includes('Bucket not found') || Number((error as any).status) === 404) {
+        if (error.message?.includes('Bucket not found') || Number((error as { status?: string; statusCode?: string }).statusCode ?? (error as { status?: string }).status) === 404) {
             const fallback = await supabase.storage.from('finance-documents').upload(filePath, file, options);
             if (fallback.error) throw fallback.error;
         } else throw error;

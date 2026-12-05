@@ -30,6 +30,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { uploadFinanceAttachment } from '@/lib/uploadFinanceAttachment';
 import { PlatformIcon } from '@/components/ui/PlatformIcon';
 import {
+    DEFAULT_FINANCE_GENERAL_SETTINGS,
+    FinanceGeneralSettings,
+    formatFinanceAmount,
     getFinanceBankAccounts,
     getFinancePaymentCycles,
     generateDocumentCode,
@@ -58,6 +61,7 @@ interface FinancePayModalProps {
     } | null;
     fundingSources: any[];
     isEmbedded?: boolean;
+    amountSettings?: FinanceGeneralSettings;
 }
 
 interface UploadedFile {
@@ -65,15 +69,7 @@ interface UploadedFile {
     name: string;
     mimeType?: string;
     base64?: string;
-}
-
-function formatCurrency(amount: number) {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(amount).replace('IDR', 'Rp');
+    uploadedPath?: string;
 }
 
 export function FinancePayModal({
@@ -83,7 +79,9 @@ export function FinancePayModal({
     request,
     fundingSources,
     isEmbedded = false,
+    amountSettings = DEFAULT_FINANCE_GENERAL_SETTINGS,
 }: FinancePayModalProps) {
+    const formatCurrency = (amount: number) => `${amountSettings.currencySymbol} ${formatFinanceAmount(amount, amountSettings)}`;
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const isSystemAlertActive = React.useRef(false);
@@ -384,7 +382,9 @@ export function FinancePayModal({
         try {
             const uploadedUrls: string[] = [];
             for (const file of proofs) {
-                uploadedUrls.push(await uploadFinanceAttachment(file, 'payment-proof'));
+                const path = await uploadFinanceAttachment(file, 'payment-proof');
+                uploadedUrls.push(path);
+                setProofs(current => current.map(proof => proof === file ? { ...proof, uploadedPath: path } : proof));
             }
 
             await onConfirm({

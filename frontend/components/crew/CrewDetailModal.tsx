@@ -268,9 +268,15 @@ export function CrewDetailModal({
     };
 
     const handleDeleteMember = () => {
+        if (!member || !onDelete) return;
+        const message = `Are you sure you want to delete ${member.name}? This action cannot be undone.`;
+        if (Platform.OS === 'web') {
+            if (window.confirm(message)) onDelete(member.id);
+            return;
+        }
         Alert.alert(
             'Delete Crew Member',
-            `Are you sure you want to delete ${member?.name}? This action cannot be undone.`,
+            message,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -710,17 +716,21 @@ export function CrewDetailModal({
 
     const handleExportPDF = async () => {
         if (!member) return;
-        if (!Print || !Sharing) {
+        if (!(Platform.OS === 'web' && onViewDocument) && (!Print || !Sharing)) {
             Alert.alert('Error', 'PDF export is not supported on this build.');
             return;
         }
         try {
             const htmlContent = generateProfileHtml();
-            const { uri } = await Print.printToFileAsync({ html: htmlContent });
             const cleanName = member.name.replace(/\s+/g, '_');
             const now = new Date();
             const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
             const filename = `Crew_Profile_${cleanName}_${dateStr}.pdf`;
+            if (Platform.OS === 'web' && onViewDocument) {
+                onViewDocument(htmlContent, filename.replace('.pdf', ''));
+                return;
+            }
+            const { uri } = await Print.printToFileAsync({ html: htmlContent });
             const customUri = `${FileSystem.cacheDirectory}${filename}`;
             
             await FileSystem.copyAsync({ from: uri, to: customUri });
