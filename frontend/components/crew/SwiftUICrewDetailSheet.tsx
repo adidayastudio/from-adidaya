@@ -1,3 +1,4 @@
+import type { CrewProfile } from '@/lib/api/crewProfile';
 import React from 'react';
 import { CrewDetailModal } from './CrewDetailModal';
 import { CrewMember, Assignment, Project } from './mockData';
@@ -7,7 +8,7 @@ interface SwiftUICrewDetailSheetProps {
     onClose: () => void;
     member: CrewMember | null;
     onEdit?: (member: CrewMember) => void;
-    onSave?: (member: CrewMember) => void;
+    onSave?: (member: CrewMember, profile: CrewProfile) => Promise<void>;
     onDelete?: (id: string) => void;
     onViewDocument?: (html: string, title: string) => void;
     onViewImage?: (imageUrl: string, title: string) => void;
@@ -20,10 +21,8 @@ export const SwiftUICrewDetailSheet: React.FC<SwiftUICrewDetailSheetProps> = ({
     isOpened,
     onClose,
     member,
-    onEdit,
     onSave,
     onDelete,
-    onViewDocument,
     onViewImage,
     assignments = [],
     projects = [],
@@ -34,14 +33,12 @@ export const SwiftUICrewDetailSheet: React.FC<SwiftUICrewDetailSheetProps> = ({
             visible={isOpened}
             onClose={onClose}
             member={member}
-            onEdit={onEdit}
             onSave={onSave}
             onDelete={onDelete}
             assignments={assignments}
             projects={projects}
             crewMembers={crewMembers}
             onViewImage={onViewImage}
-            onViewDocument={onViewDocument}
         />
     );
 };

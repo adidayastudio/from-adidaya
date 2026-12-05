@@ -61,6 +61,8 @@ export async function fetchCrewMembers(workspaceId: string): Promise<CrewMember[
         phone: m.phone || undefined,
         email: m.email || undefined,
         nik: m.nik || undefined,
+        photoUrl: m.avatar_url || undefined,
+        joinDate: m.join_date || undefined,
         notes: m.notes || undefined,
         bankName: m.bank_name || undefined,
         bankAccountNumber: m.bank_account || undefined,

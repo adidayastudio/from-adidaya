@@ -15,7 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { CrewMember, CrewRole, CREW_ROLE_LABELS, Project, generateCrewId, Assignment, formatCrewProjectCode, matchProjectCode } from './mockData';
+import { CrewMember, CrewRole, CREW_ROLE_LABELS, Project, generateCrewId, Assignment, formatCrewProjectCode, matchProjectCode, CREW_STATUS_LABELS } from './mockData';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
 import { GlassView } from '@/components/ui/GlassView';
@@ -567,7 +567,7 @@ export function CrewDirectoryTab({
                                 { label: 'Name', minWidth: 150, value: member => member.name },
                                 { label: 'Role', minWidth: 115, value: member => CREW_ROLE_LABELS[member.role as CrewRole] || member.role },
                                 { label: 'Project', minWidth: 110, value: member => formatCrewProjectCode(member.projectCode) },
-                                { label: 'Status', minWidth: 95, value: member => member.status },
+                                { label: 'Status', minWidth: 95, value: member => CREW_STATUS_LABELS[member.status] },
                             ]}
                         />
                     ) : filteredCrew.map(member => {

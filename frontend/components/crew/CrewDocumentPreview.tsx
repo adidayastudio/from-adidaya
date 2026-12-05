@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { AttachmentPreview } from '../file-preview/AttachmentPreview';
-import { View, Text, TouchableOpacity, Modal, StyleSheet, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, Modal, StyleSheet, Platform, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
@@ -118,6 +118,16 @@ export const CrewDocumentPreview: React.FC<CrewDocumentPreviewProps> = ({
               {title}
             </Text>
             <View style={styles.actions}>
+              {!!url && /^https?:\/\//i.test(url) && (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Open original file"
+                  onPress={() => void Linking.openURL(url).catch(() => {})}
+                  style={[styles.actionBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' }]}
+                >
+                  <Ionicons name="open-outline" size={18} color={subtextColor} />
+                </TouchableOpacity>
+              )}
               {html && (
                 <TouchableOpacity onPress={handleExportPDF} style={[styles.actionBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' }] }>
                   <Ionicons name="share-outline" size={18} color={subtextColor} />
@@ -133,6 +143,7 @@ export const CrewDocumentPreview: React.FC<CrewDocumentPreviewProps> = ({
             {Platform.OS === 'web' && html ? (
               <iframe
                 srcDoc={html}
+                sandbox=""
                 style={{
                   width: '100%',
                   height: '100%',

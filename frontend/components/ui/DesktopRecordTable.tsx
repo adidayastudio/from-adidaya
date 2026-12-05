@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 
 interface Column<Record> {
@@ -108,7 +108,6 @@ export function DesktopRecordTable<Record extends { id: string }>({
         });
     }, [columns, records, sort]);
 
-    const Row = onSelect ? TouchableOpacity : View;
     const textColor = isDark ? '#FFFFFF' : '#1C1C1E';
     const subtextColor = isDark ? '#A1A1A6' : '#6E6E73';
     const borderBottomColor = isDark ? '#2C2C2E' : '#DCDCE1';
@@ -140,56 +139,67 @@ export function DesktopRecordTable<Record extends { id: string }>({
                         );
                     })}
                 </View>
-                {rows.map(record => (
-                    <Row
-                        key={record.id}
-                        {...(onSelect ? {
-                            accessibilityRole: 'button' as const,
-                            onPress: () => onSelect(record),
-                            activeOpacity: 0.7,
-                        } : { role: 'row' as const })}
-                        style={[styles.row, { borderBottomColor }]}
-                    >
-                        {columns.map((column, index) => {
-                            const prefix = column.prefix?.(record);
-                            const suffix = column.suffix?.(record);
-                            return (
-                                <View key={column.label} style={[
-                                    styles.cell,
-                                    column.align === 'right' && styles.alignRight,
-                                    { flex: column.flex ?? 1, minWidth: column.minWidth },
-                                ]}>
-                                    {!!prefix && (
-                                        <View style={[styles.codeBadge, { backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA' }]}>
-                                            <Text style={[styles.code, { color: textColor }]}>{prefix}</Text>
-                                        </View>
-                                    )}
-                                    {column.renderCell ? column.renderCell(record) : (
-                                        <Text
-                                            numberOfLines={1}
-                                            style={{
-                                                flexShrink: 1,
-                                                textAlign: column.align,
-                                                color: column.color?.(record) ?? (isRowMuted?.(record) ? subtextColor : textColor),
-                                                fontWeight: index === 0 ? '600' : '400',
-                                            }}
-                                        >
-                                            {column.value(record) || '—'}
-                                        </Text>
-                                    )}
-                                    {!!suffix && (
-                                        <Text style={[styles.progress, {
-                                            color: subtextColor,
-                                            backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA',
-                                        }]}>
-                                            {suffix}
-                                        </Text>
-                                    )}
-                                </View>
-                            );
-                        })}
-                    </Row>
-                ))}
+                {rows.map(record => {
+                    const cells = columns.map((column, index) => {
+                        const prefix = column.prefix?.(record);
+                        const suffix = column.suffix?.(record);
+                        return (
+                            <View key={column.label} style={[
+                                styles.cell,
+                                column.align === 'right' && styles.alignRight,
+                                { flex: column.flex ?? 1, minWidth: column.minWidth },
+                            ]}>
+                                {!!prefix && (
+                                    <View style={[styles.codeBadge, { backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA' }]}>
+                                        <Text style={[styles.code, { color: textColor }]}>{prefix}</Text>
+                                    </View>
+                                )}
+                                {column.renderCell ? column.renderCell(record) : (
+                                    <Text
+                                        numberOfLines={1}
+                                        style={{
+                                            flexShrink: 1,
+                                            textAlign: column.align,
+                                            color: column.color?.(record) ?? (isRowMuted?.(record) ? subtextColor : textColor),
+                                            fontWeight: index === 0 ? '600' : '400',
+                                        }}
+                                    >
+                                        {column.value(record) || '—'}
+                                    </Text>
+                                )}
+                                {!!suffix && (
+                                    <Text style={[styles.progress, {
+                                        color: subtextColor,
+                                        backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA',
+                                    }]}>
+                                        {suffix}
+                                    </Text>
+                                )}
+                            </View>
+                        );
+                    });
+                    const rowStyle = [styles.row, { borderBottomColor }];
+
+                    if (!onSelect) {
+                        return <View key={record.id} role="row" style={rowStyle}>{cells}</View>;
+                    }
+
+                    return (
+                        <Pressable
+                            key={record.id}
+                            accessibilityRole="button"
+                            onPress={() => onSelect(record)}
+                            style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [
+                                rowStyle,
+                                Platform.OS === 'web' && styles.clickableRow,
+                                hovered && { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,54,248,0.06)' },
+                                pressed && { opacity: 0.7 },
+                            ]}
+                        >
+                            {cells}
+                        </Pressable>
+                    );
+                })}
             </View>
         </ScrollView>
     );
@@ -209,6 +219,7 @@ const styles = StyleSheet.create({
         gap: 12,
         borderBottomWidth: StyleSheet.hairlineWidth,
     },
+    clickableRow: { cursor: 'pointer' },
     cell: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     codeBadge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3, flexShrink: 0 },
     code: { fontSize: 11, fontWeight: '700' },

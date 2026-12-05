@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { CrewProjectLabel } from './CrewProjectLabel';
+import React, { useState, useEffect, useRef } from 'react';
 import {
     Modal,
     StyleSheet,
@@ -15,13 +16,12 @@ import {
     TextInput,
     Switch,
     Alert,
-    UIManager,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassView } from '../ui/GlassView';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { SwiftUIImagePreviewSheet } from './SwiftUIImagePreviewSheet';
+import { CrewDocumentPreview } from './CrewDocumentPreview';
 import { 
     CrewMember, 
     CrewDocument, 
@@ -29,42 +29,24 @@ import {
     Assignment, 
     Project, 
     CrewRole, 
-    CrewStatus, 
     CREW_ROLE_OPTIONS, 
-    CREW_ROLE_LABELS, 
+    CREW_ROLE_LABELS,
+    CREW_STATUS_LABELS,
     DOCUMENT_TYPE_LABELS,
-    DOCUMENT_TYPE_OPTIONS,
     generateCrewId,
+    getCrewProjectLabel,
     matchProjectCode,
 } from './mockData';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
-import { uploadCrewFileBase64 } from '@/lib/api/attendance';
+import { fetchCrewProfile, openCrewProfileFile, uploadCrewProfileFile, type CrewProfile } from '@/lib/api/crewProfile';
 import { PlatformIcon } from '../ui/PlatformIcon';
 
-// Safe lazy loading of expo-print and expo-sharing
-let Print: any = null;
-let Sharing: any = null;
-try {
-    Print = require('expo-print');
-    Sharing = require('expo-sharing');
-} catch (e) {
-    // handled
-}
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-
-// Safe lazy loading of react-native-webview
-let WebView: any = null;
-let isWebViewAvailable = false;
-try {
-    const { WebView: WV } = require('react-native-webview');
-    WebView = WV;
-    isWebViewAvailable = !!UIManager.getViewManagerConfig('RNCWebView');
-} catch (e) {
-    // handled
-}
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[character] ?? character));
 
 const DEFAULT_RATES_BY_ROLE: Record<CrewRole, { base: number; overtime: number; ot1: number; ot2: number; ot3: number }> = {
     FOREMAN: { base: 350000, overtime: 450000, ot1: 60000, ot2: 80000, ot3: 100000 },
@@ -79,39 +61,41 @@ interface CrewDetailModalProps {
     visible: boolean;
     onClose: () => void;
     member: CrewMember | null;
-    onEdit?: (member: CrewMember) => void;
-    onSave?: (member: CrewMember) => void;
+    onSave?: (member: CrewMember, profile: CrewProfile) => Promise<void>;
     onDelete?: (id: string) => void;
     assignments?: Assignment[];
     projects?: Project[];
     crewMembers?: CrewMember[];
     onViewImage?: (imageUrl: string, title: string) => void;
-    onViewDocument?: (html: string, title: string) => void;
     isEmbedded?: boolean;
+    showDetailTitle?: boolean;
 }
 
 export function CrewDetailModal({
     visible,
     onClose,
     member,
-    onEdit,
     onSave,
     onDelete,
     assignments = [],
     projects = [],
     crewMembers = [],
     onViewImage,
-    onViewDocument,
     isEmbedded = false,
+    showDetailTitle = false,
 }: CrewDetailModalProps) {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const textColor = Colors[resolvedTheme].text;
     const subtextColor = isDark ? '#A1A1A6' : '#8E8E93';
-    const tintColor = Colors[resolvedTheme].tint;
 
     const [isEditing, setIsEditing] = useState(false);
     const [saving, setSaving] = useState(false);
+    const saveInFlight = useRef(false);
+    const [formError, setFormError] = useState('');
+    const [profileState, setProfileState] = useState<{ data?: CrewProfile; error?: string; avatar?: string }>({});
+    const [avatarFile, setAvatarFile] = useState<{ uri: string; name: string; mimeType?: string }>();
+    const uploadedPaths = useRef(new Map<string, string>());
 
     // Document / HTML Preview
     const [activeDocUrl, setActiveDocUrl] = useState<string | null>(null);
@@ -153,7 +137,25 @@ export function CrewDetailModal({
     const [onPickerSelect, setOnPickerSelect] = useState<(value: any) => void>(() => () => {});
 
     useEffect(() => {
+        let cancelled = false;
         if (visible && member) {
+            setProfileState({});
+            setFormError('');
+            setAvatarFile(undefined);
+            uploadedPaths.current.clear();
+            void fetchCrewProfile(member.id).then(async data => {
+                const avatar = data.photoPath ? await openCrewProfileFile(data.photoPath).catch(() => undefined) : undefined;
+                if (cancelled) return;
+                setProfileState({ data, avatar });
+                setNickname(data.nickname || '');
+                setBirthDate(data.birthDate || '');
+                setHomeAddress(data.homeAddress || '');
+                setBankAccountName(data.bankAccountName || '');
+                setDocuments(data.documents);
+                if (avatar) setPhotoUrl(avatar);
+            }).catch(error => {
+                if (!cancelled) setProfileState({ error: error?.message || 'Crew profile could not be loaded.' });
+            });
             setName(member.name || '');
             setNickname(member.nickname || '');
             setPhotoUrl(member.photoUrl || '');
@@ -194,13 +196,13 @@ export function CrewDetailModal({
             setActiveDocUrl(null);
             setActiveDocHtml(null);
         }
+        return () => { cancelled = true; };
     }, [member, visible]);
 
     if (!member) return null;
 
     const crewId = generateCrewId(member, crewMembers, assignments);
-    const currentProject = projects.find(p => p.code === member.projectCode);
-    const projectName = currentProject ? `${currentProject.code} - ${currentProject.name}` : member.projectCode;
+    const currentProject = getCrewProjectLabel(member.projectCode, projects);
 
     const handleRoleChange = (index: number) => {
         setRoleIndex(index);
@@ -260,10 +262,11 @@ export function CrewDetailModal({
             });
             if (!result.canceled && result.assets?.[0]) {
                 const asset = result.assets[0];
+                setAvatarFile({ uri: asset.uri, name: asset.fileName || 'profile.jpg', mimeType: asset.mimeType });
                 setPhotoUrl(asset.uri);
             }
         } catch (err) {
-            console.log('Avatar ImagePicker Error:', err);
+            setFormError('The profile photo could not be selected.');
         }
     };
 
@@ -357,15 +360,16 @@ export function CrewDetailModal({
                 if (!result.canceled && result.assets?.[0]) {
                     const asset = result.assets[0];
                     setDocuments(prev => [...prev, {
-                        id: `doc_${Date.now()}`,
+                        id: `doc_${Date.now()}_${Math.random().toString(36).slice(2)}`,
                         type: docType,
                         label,
                         fileUrl: asset.uri,
+                        mimeType: asset.mimeType,
                         fileName: asset.fileName || `${label}_${Date.now()}.jpg`,
                     }]);
                 }
             } catch (err) {
-                console.log('ImagePicker Error:', err);
+                setFormError('The image could not be selected.');
             }
         };
 
@@ -378,19 +382,22 @@ export function CrewDetailModal({
                 if (!result.canceled && result.assets?.[0]) {
                     const asset = result.assets[0];
                     setDocuments(prev => [...prev, {
-                        id: `doc_${Date.now()}`,
+                        id: `doc_${Date.now()}_${Math.random().toString(36).slice(2)}`,
                         type: docType,
                         label,
                         fileUrl: asset.uri,
+                        mimeType: asset.mimeType,
                         fileName: asset.name || `${label}_${Date.now()}.pdf`,
                     }]);
                 }
             } catch (err) {
-                console.log('DocumentPicker Error:', err);
+                setFormError('The document could not be selected.');
             }
         };
 
-        if (Platform.OS === 'ios') {
+        if (Platform.OS === 'web') {
+            void pickFromFile();
+        } else if (Platform.OS === 'ios') {
             Alert.alert('Attach File', 'Choose a source', [
                 { text: 'Photo Library', onPress: pickFromLibrary },
                 { text: 'Files / PDF', onPress: pickFromFile },
@@ -412,37 +419,40 @@ export function CrewDetailModal({
     };
 
     const handleSave = async () => {
+        if (saveInFlight.current || !onSave || !profileState.data) return;
         if (!name.trim()) {
-            Alert.alert('Error', 'Full name is required.');
+            setFormError('Full name is required.');
             return;
         }
 
-        setSaving(true);
-        try {
-            // Upload new profile picture if local
-            let uploadedPhotoUrl = photoUrl;
-            if (photoUrl && !photoUrl.startsWith('http')) {
-                const base64 = await FileSystem.readAsStringAsync(photoUrl, {
-                    encoding: FileSystem.EncodingType.Base64,
-                });
-                const ext = photoUrl.split('.').pop() || 'jpg';
-                uploadedPhotoUrl = await uploadCrewFileBase64(base64, ext, 'image/jpeg');
-            }
+        const date = birthDate.trim();
+        const parsedDate = date ? new Date(`${date}T00:00:00Z`) : null;
+        if (parsedDate && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date)) {
+            setFormError('Enter a valid birth date in YYYY-MM-DD format.');
+            return;
+        }
 
-            // Upload new local documents to Supabase
+        saveInFlight.current = true;
+        setSaving(true);
+        setFormError('');
+        try {
+            const upload = async (file: { uri: string; name: string; mimeType?: string }) => {
+                const cached = uploadedPaths.current.get(file.uri);
+                if (cached) return cached;
+                const path = await uploadCrewProfileFile(member.id, file);
+                uploadedPaths.current.set(file.uri, path);
+                return path;
+            };
+
+            const photoPath = avatarFile ? await upload(avatarFile) : profileState.data.photoPath;
             const uploadedDocs: CrewDocument[] = [];
             for (const doc of documents) {
-                if (doc.fileUrl.startsWith('http')) {
+                if (doc.storagePath || /^https?:\/\//i.test(doc.fileUrl)) {
                     uploadedDocs.push(doc);
-                } else {
-                    const base64 = await FileSystem.readAsStringAsync(doc.fileUrl, {
-                        encoding: FileSystem.EncodingType.Base64,
-                    });
-                    const ext = doc.fileName.split('.').pop() || 'jpg';
-                    const mimeType = ext === 'pdf' ? 'application/pdf' : 'image/jpeg';
-                    const url = await uploadCrewFileBase64(base64, ext, mimeType);
-                    uploadedDocs.push({ ...doc, fileUrl: url });
+                    continue;
                 }
+                const storagePath = await upload({ uri: doc.fileUrl, name: doc.fileName, mimeType: doc.mimeType });
+                uploadedDocs.push({ ...doc, fileUrl: '', storagePath });
             }
 
             const initials = name.trim().split(' ')
@@ -463,48 +473,59 @@ export function CrewDetailModal({
                 role,
                 status,
                 skillTags,
-                photoUrl: uploadedPhotoUrl || undefined,
-                nickname: nickname.trim() || undefined,
                 nik: nik.trim() || undefined,
-                birthDate: birthDate.trim() || undefined,
-                homeAddress: homeAddress.trim() || undefined,
                 phone: phone.trim() || undefined,
                 email: email.trim() || undefined,
                 bankName: bankName.trim() || undefined,
                 bankAccountNumber: bankAccountNumber.trim() || undefined,
-                bankAccountName: bankAccountName.trim() || undefined,
                 baseDailyRate: Number(baseRate) || 0,
                 overtimeDailyRate: Number(overtimeRate) || 0,
                 otRate1: Number(otRate1) || 0,
                 otRate2: Number(otRate2) || 0,
                 otRate3: Number(otRate3) || 0,
-                documents: uploadedDocs,
             };
 
-            onSave?.(updated);
+            await onSave(updated, {
+                nickname: nickname.trim() || undefined,
+                birthDate: date || undefined,
+                homeAddress: homeAddress.trim() || undefined,
+                bankAccountName: bankAccountName.trim() || undefined,
+                photoPath,
+                documents: uploadedDocs,
+            });
             setIsEditing(false);
-        } catch (err: any) {
-            Alert.alert('Upload Error', err.message || 'Failed to save changes.');
+        } catch (error) {
+            setFormError(error instanceof Error ? error.message : (error as { message?: string })?.message || 'Failed to save changes.');
         } finally {
+            saveInFlight.current = false;
             setSaving(false);
+        }
+    };
+
+    const handleOpenDocument = async (doc: CrewDocument) => {
+        setFormError('');
+        try {
+            const url = doc.storagePath ? await openCrewProfileFile(doc.storagePath) : doc.fileUrl;
+            setActiveDocTitle(doc.label);
+            setActiveDocHtml(null);
+            if (Platform.OS !== 'web' && onViewImage && doc.mimeType !== 'application/pdf' && !/\.pdf$/i.test(doc.fileName)) {
+                onViewImage(url, doc.label);
+            } else {
+                setActiveDocUrl(url);
+            }
+        } catch (error) {
+            setFormError(error instanceof Error ? error.message : (error as { message?: string })?.message || 'The document could not be opened.');
         }
     };
 
     const generateProfileHtml = () => {
         const roleLabel = CREW_ROLE_OPTIONS[roleIndex]?.label || member.role;
         
-        const docsHtml = documents.map(doc => {
-            const isPdf = doc.fileUrl.toLowerCase().includes('.pdf');
-            return `
-                <div class="doc-block">
-                    <div class="doc-title">${doc.label} (${doc.fileName})</div>
-                    ${isPdf 
-                        ? `<div class="pdf-placeholder">PDF Document attached: ${doc.fileName}</div>`
-                        : `<img src="${doc.fileUrl}" class="doc-img" />`
-                    }
-                </div>
-            `;
-        }).join('');
+        const docsHtml = documents.map(doc => `
+            <div class="doc-block">
+                <div class="doc-title">${escapeHtml(doc.label)} (${escapeHtml(doc.fileName)})</div>
+            </div>
+        `).join('');
 
         return `
             <html>
@@ -620,30 +641,30 @@ export function CrewDetailModal({
                 <body>
                     <div class="header">
                         <h1>ADIDAYA CREW PROFILE</h1>
-                        <div class="title-tag">${roleLabel}</div>
+                        <div class="title-tag">${escapeHtml(roleLabel)}</div>
                     </div>
                     <div class="section">
                         <div class="section-title">General Information</div>
                         <div class="info-grid">
                             <div class="info-item">
                                 <div class="info-label">Full Name</div>
-                                <div class="info-value">${name}</div>
+                                <div class="info-value">${escapeHtml(name)}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Nickname</div>
-                                <div class="info-value">${nickname || '-'}</div>
+                                <div class="info-value">${escapeHtml(nickname || '-')}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">NIK</div>
-                                <div class="info-value">${nik || '-'}</div>
+                                <div class="info-value">${escapeHtml(nik || '-')}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Birth Date</div>
-                                <div class="info-value">${birthDate || '-'}</div>
+                                <div class="info-value">${escapeHtml(birthDate || '-')}</div>
                             </div>
                             <div class="info-item full-width">
                                 <div class="info-label">Home Address</div>
-                                <div class="info-value">${homeAddress || '-'}</div>
+                                <div class="info-value">${escapeHtml(homeAddress || '-')}</div>
                             </div>
                         </div>
                     </div>
@@ -652,11 +673,11 @@ export function CrewDetailModal({
                         <div class="info-grid">
                             <div class="info-item">
                                 <div class="info-label">Phone Number</div>
-                                <div class="info-value">${phone || '-'}</div>
+                                <div class="info-value">${escapeHtml(phone || '-')}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Email Address</div>
-                                <div class="info-value">${email || '-'}</div>
+                                <div class="info-value">${escapeHtml(email || '-')}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Status</div>
@@ -664,17 +685,19 @@ export function CrewDetailModal({
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Current Project</div>
-                                <div class="info-value">${projectName || 'Unassigned'}</div>
+                                <div class="info-value">
+                                    ${currentProject.code ? `<span style="background:#E5E5EA;border-radius:6px;padding:3px 7px;">${escapeHtml(currentProject.code)}</span> ${escapeHtml(currentProject.name)}` : 'Unassigned'}
+                                </div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Crew ID</div>
-                                <div class="info-value">${crewId}</div>
+                                <div class="info-value">${escapeHtml(crewId)}</div>
                             </div>
                             <div class="info-item full-width">
                                 <div class="info-label">Skill Tags</div>
                                 <div class="skills-container">
                                     ${skillTagsText 
-                                        ? skillTagsText.split(',').map(tag => `<span class="skill-badge">${tag.trim()}</span>`).join('') 
+                                        ? skillTagsText.split(',').map(tag => `<span class="skill-badge">${escapeHtml(tag.trim())}</span>`).join('')
                                         : '<span class="skill-badge">None</span>'}
                                 </div>
                             </div>
@@ -685,15 +708,15 @@ export function CrewDetailModal({
                         <div class="info-grid">
                             <div class="info-item">
                                 <div class="info-label">Bank Name</div>
-                                <div class="info-value">${bankName || '-'}</div>
+                                <div class="info-value">${escapeHtml(bankName || '-')}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Bank Account Number</div>
-                                <div class="info-value">${bankAccountNumber || '-'}</div>
+                                <div class="info-value">${escapeHtml(bankAccountNumber || '-')}</div>
                             </div>
                             <div class="info-item full-width">
                                 <div class="info-label">Bank Account Name</div>
-                                <div class="info-value">${bankAccountName || '-'}</div>
+                                <div class="info-value">${escapeHtml(bankAccountName || '-')}</div>
                             </div>
                         </div>
                     </div>
@@ -714,59 +737,41 @@ export function CrewDetailModal({
         setActiveDocTitle(`${name.replace(/\s+/g, '_')}_Profile`);
     };
 
-    const handleExportPDF = async () => {
-        if (!member) return;
-        if (!(Platform.OS === 'web' && onViewDocument) && (!Print || !Sharing)) {
-            Alert.alert('Error', 'PDF export is not supported on this build.');
-            return;
-        }
-        try {
-            const htmlContent = generateProfileHtml();
-            const cleanName = member.name.replace(/\s+/g, '_');
-            const now = new Date();
-            const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-            const filename = `Crew_Profile_${cleanName}_${dateStr}.pdf`;
-            if (Platform.OS === 'web' && onViewDocument) {
-                onViewDocument(htmlContent, filename.replace('.pdf', ''));
-                return;
-            }
-            const { uri } = await Print.printToFileAsync({ html: htmlContent });
-            const customUri = `${FileSystem.cacheDirectory}${filename}`;
-            
-            await FileSystem.copyAsync({ from: uri, to: customUri });
-            await Sharing.shareAsync(customUri, { mimeType: 'application/pdf', dialogTitle: `Profile_${cleanName}` });
-        } catch (error) {
-            console.error('Error exporting PDF:', error);
-            Alert.alert('Error', 'Failed to export crew member data as PDF.');
-        }
-    };
-
     const cardBg = isDark ? 'rgba(255,255,255,0.03)' : '#FFF';
     const cardBorder = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
     const inputBg = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)';
     const inputBorder = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)';
+
+    const closeDetails = () => {
+        if (!saveInFlight.current) onClose();
+    };
+
+    const detailTitle = showDetailTitle ? `Crew Detail: ${member.name}` : member.name;
 
     const bodyContent = (
         <View style={isEmbedded ? [s.embeddedSheet, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }] : { flex: 1 }}>
             {/* Header */}
             <View style={[s.header, isEmbedded && { paddingTop: 20, paddingHorizontal: 24, paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
                 <Text style={[s.headerTitle, { color: textColor }]}>
-                    {isEditing ? 'Edit Details' : (isEditing ? name : member.name)}
+                    {isEditing ? 'Edit Details' : detailTitle}
                 </Text>
                 <TouchableOpacity
                     style={[s.closeBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)' }]}
-                    onPress={onClose}
+                    onPress={closeDetails}
+                    disabled={saving}
                 >
                     <PlatformIcon name="xmark" size={16} tintColor={subtextColor} />
                 </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={[s.content, isEmbedded && { paddingHorizontal: 24, paddingBottom: 60, maxWidth: 840, width: '100%', alignSelf: 'center' }]} showsVerticalScrollIndicator={false}>
+            <ScrollView pointerEvents={saving ? 'none' : 'auto'} contentContainerStyle={[s.content, isEmbedded && { paddingHorizontal: 24, paddingBottom: 60, maxWidth: 840, width: '100%', alignSelf: 'center' }]} showsVerticalScrollIndicator={false}>
                 {/* Profile Card / Avatar */}
                 <View style={s.profileContainer}>
                     <TouchableOpacity 
                         style={[s.avatar, { backgroundColor: isDark ? 'rgba(139, 92, 246, 0.18)' : 'rgba(139, 92, 246, 0.1)' }]}
-                        onPress={handlePickAvatar}
+                        accessibilityRole={isEditing ? 'button' : undefined}
+                    accessibilityLabel={isEditing ? 'Change profile photo' : undefined}
+                    onPress={handlePickAvatar}
                         activeOpacity={isEditing ? 0.7 : 1}
                     >
                         {photoUrl ? (
@@ -842,7 +847,7 @@ export function CrewDetailModal({
                                                 <View style={s.infoTextContainer}>
                                                     <Text style={s.infoLabel}>Status</Text>
                                                     <Text style={[s.infoValue, { color: member.status === 'ACTIVE' ? '#34C759' : '#FF3B30', fontWeight: '700' }]}>
-                                                        {member.status}
+                                                        {CREW_STATUS_LABELS[member.status]}
                                                     </Text>
                                                 </View>
                                             </View>
@@ -852,9 +857,7 @@ export function CrewDetailModal({
                                                     <View style={s.infoRowPlain}>
                                                         <View style={s.infoTextContainer}>
                                                             <Text style={s.infoLabel}>Current Project</Text>
-                                                            <Text style={[s.infoValue, { color: textColor }]}>
-                                                                {projectName}
-                                                            </Text>
+                                                            <CrewProjectLabel projectCode={member.projectCode} projects={projects} isDark={isDark} />
                                                         </View>
                                                     </View>
                                                 </>
@@ -945,7 +948,7 @@ export function CrewDetailModal({
                                             <View style={s.infoRowPlain}>
                                                 <View style={s.infoTextContainer}>
                                                     <Text style={s.infoLabel}>Nickname</Text>
-                                                    <Text style={[s.infoValue, { color: textColor }]}>{member.nickname || '-'}</Text>
+                                                    <Text style={[s.infoValue, { color: textColor }]}>{nickname || '-'}</Text>
                                                 </View>
                                             </View>
                                             <View style={[s.divider, { backgroundColor: cardBorder }]} />
@@ -964,14 +967,14 @@ export function CrewDetailModal({
                                             <View style={s.infoRowPlain}>
                                                 <View style={s.infoTextContainer}>
                                                     <Text style={s.infoLabel}>Birth Date</Text>
-                                                    <Text style={[s.infoValue, { color: textColor }]}>{member.birthDate || '-'}</Text>
+                                                    <Text style={[s.infoValue, { color: textColor }]}>{birthDate || '-'}</Text>
                                                 </View>
                                             </View>
                                             <View style={[s.divider, { backgroundColor: cardBorder }]} />
                                             <View style={s.infoRowPlain}>
                                                 <View style={s.infoTextContainer}>
                                                     <Text style={s.infoLabel}>Home Address</Text>
-                                                    <Text style={[s.infoValue, { color: textColor }]}>{member.homeAddress || '-'}</Text>
+                                                    <Text style={[s.infoValue, { color: textColor }]}>{homeAddress || '-'}</Text>
                                                 </View>
                                             </View>
                                         </>
@@ -1097,7 +1100,7 @@ export function CrewDetailModal({
                                             <View style={s.infoRowPlain}>
                                                 <View style={s.infoTextContainer}>
                                                     <Text style={s.infoLabel}>Account Name</Text>
-                                                    <Text style={[s.infoValue, { color: textColor }]}>{member.bankAccountName || '-'}</Text>
+                                                    <Text style={[s.infoValue, { color: textColor }]}>{bankAccountName || '-'}</Text>
                                                 </View>
                                             </View>
                                         </>
@@ -1120,26 +1123,21 @@ export function CrewDetailModal({
                                                 <Text style={{ color: subtextColor, fontSize: 11 }} numberOfLines={1}>{doc.fileName}</Text>
                                             </View>
                                             {isEditing ? (
-                                                <TouchableOpacity onPress={() => removeDocument(doc.id)} style={{ padding: 4 }}>
+                                                <TouchableOpacity
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Remove ${doc.fileName}`}
+                                                    onPress={() => removeDocument(doc.id)}
+                                                    style={{ padding: 4 }}
+                                                >
                                                     <PlatformIcon name="trash.fill" size={16} tintColor="#FF3B30" />
                                                 </TouchableOpacity>
                                             ) : (
-                                                <TouchableOpacity onPress={() => { 
-                                                    if (doc.fileUrl.trim().startsWith('<html') || doc.fileUrl.trim().startsWith('<!DOCTYPE html>')) {
-                                                        setActiveDocHtml(doc.fileUrl);
-                                                        setActiveDocTitle(doc.label); 
-                                                    } else if (doc.fileUrl.toLowerCase().includes('.pdf')) {
-                                                        setActiveDocUrl(doc.fileUrl);
-                                                        setActiveDocTitle(doc.label); 
-                                                    } else {
-                                                        if (onViewImage) {
-                                                            onViewImage(doc.fileUrl, doc.label);
-                                                        } else {
-                                                            setActiveDocUrl(doc.fileUrl);
-                                                            setActiveDocTitle(doc.label); 
-                                                        }
-                                                    }
-                                                }} style={{ padding: 4 }}>
+                                                <TouchableOpacity
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Open ${doc.fileName}`}
+                                                    onPress={() => void handleOpenDocument(doc)}
+                                                    style={{ padding: 4 }}
+                                                >
                                                     <PlatformIcon name="eye.fill" size={16} tintColor={subtextColor} />
                                                 </TouchableOpacity>
                                             )}
@@ -1351,6 +1349,11 @@ export function CrewDetailModal({
                             )}
                         </ScrollView>
 
+                        {!!(formError || profileState.error) && (
+                            <Text accessibilityRole="alert" style={{ color: isDark ? '#FF9F96' : '#B42318', paddingHorizontal: 24 }}>
+                                {formError || profileState.error}
+                            </Text>
+                        )}
                         {/* Footer Actions */}
                         <View style={s.footer}>
                             {isEditing ? (
@@ -1358,6 +1361,7 @@ export function CrewDetailModal({
                                     <TouchableOpacity
                                         style={[s.circleBtn, { backgroundColor: isDark ? 'rgba(255,59,48,0.15)' : 'rgba(255,59,48,0.1)' }]}
                                         onPress={handleDeleteMember}
+                                        disabled={saving}
                                     >
                                         <PlatformIcon name="trash.fill" size={20} tintColor="#FF3B30" />
                                     </TouchableOpacity>
@@ -1366,11 +1370,12 @@ export function CrewDetailModal({
                                         onPress={() => {
                                             // Reset forms
                                             setName(member.name || '');
-                                            setNickname(member.nickname || '');
-                                            setPhotoUrl(member.photoUrl || '');
+                                            setNickname(profileState.data?.nickname || '');
+                                            setPhotoUrl(profileState.avatar || member.photoUrl || '');
+                                            setAvatarFile(undefined);
                                             setNik(member.nik || '');
-                                            setBirthDate(member.birthDate || '');
-                                            setHomeAddress(member.homeAddress || '');
+                                            setBirthDate(profileState.data?.birthDate || '');
+                                            setHomeAddress(profileState.data?.homeAddress || '');
                                             setPhone(member.phone || '');
                                             setEmail(member.email || '');
 
@@ -1381,15 +1386,20 @@ export function CrewDetailModal({
 
                                             setBankName(member.bankName || '');
                                             setBankAccountNumber(member.bankAccountNumber || '');
-                                            setBankAccountName(member.bankAccountName || '');
-                                            setDocuments(member.documents || []);
+                                            setBankAccountName(profileState.data?.bankAccountName || '');
+                                            setDocuments(profileState.data?.documents || []);
+                                            setFormError('');
 
                                             setBaseRate(String(member.baseDailyRate || 0));
                                             setOvertimeRate(String(member.overtimeDailyRate || 0));
                                             setOtRate1(String(member.otRate1 || 0));
                                             setOtRate2(String(member.otRate2 || 0));
                                             setOtRate3(String(member.otRate3 || 0));
-                                            setIsManualOverride(false);
+                                            const defaults = DEFAULT_RATES_BY_ROLE[member.role];
+                                            setIsManualOverride(!!defaults && (
+                                                member.baseDailyRate !== defaults.base || member.overtimeDailyRate !== defaults.overtime ||
+                                                member.otRate1 !== defaults.ot1 || member.otRate2 !== defaults.ot2 || member.otRate3 !== defaults.ot3
+                                            ));
 
                                             setIsEditing(false);
                                         }}
@@ -1399,6 +1409,7 @@ export function CrewDetailModal({
                                     </TouchableOpacity>
                                     <TouchableOpacity
                                         style={[s.btn, { backgroundColor: '#007AFF' }]}
+                                        accessibilityRole="button"
                                         onPress={handleSave}
                                         disabled={saving}
                                     >
@@ -1413,16 +1424,21 @@ export function CrewDetailModal({
                                 <>
                                     <TouchableOpacity
                                         style={[s.btn, s.btnSecondary, { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)' }]}
-                                        onPress={onClose}
+                                        onPress={closeDetails}
                                     >
                                         <Text style={[s.btnSecondaryText, { color: textColor }]}>Close</Text>
                                     </TouchableOpacity>
                                     {onSave && (
                                         <TouchableOpacity
                                             style={[s.btn, { backgroundColor: '#8B5CF6' }]}
-                                            onPress={() => setIsEditing(true)}
+                                            accessibilityRole="button"
+                                            disabled={!profileState.data}
+                                            onPress={() => {
+                                                setFormError('');
+                                                setIsEditing(true);
+                                            }}
                                         >
-                                            <Text style={s.btnText}>Edit Details</Text>
+                                            <Text style={s.btnText}>{profileState.data || profileState.error ? 'Edit Details' : 'Loading details…'}</Text>
                                         </TouchableOpacity>
                                     )}
                                 </>
@@ -1433,75 +1449,14 @@ export function CrewDetailModal({
 
     const docAndPickerModals = (
         <>
-            <Modal
-                visible={(!!activeDocUrl && activeDocUrl.toLowerCase().includes('.pdf')) || !!activeDocHtml}
-                transparent
-                animationType="slide"
-                onRequestClose={() => { setActiveDocUrl(null); setActiveDocHtml(null); }}
-                statusBarTranslucent={true}
-            >
-                <View style={s.previewOverlay}>
-                    <TouchableOpacity
-                        style={StyleSheet.absoluteFillObject}
-                        activeOpacity={1}
-                        onPress={() => { setActiveDocUrl(null); setActiveDocHtml(null); }}
-                    />
-                    <GlassView
-                        intensity={80}
-                        style={[
-                            s.previewSheet,
-                            { backgroundColor: isDark ? 'rgba(28,28,30,0.95)' : 'rgba(255,255,255,0.95)' }
-                        ]}
-                    >
-                        <View style={s.previewHeader}>
-                            <Text style={[s.previewTitle, { color: textColor }]} numberOfLines={1}>
-                                {activeDocTitle}
-                            </Text>
-                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                                {activeDocHtml && (Print || Sharing) && (
-                                    <TouchableOpacity
-                                        style={s.previewActionBtn}
-                                        onPress={handleExportPDF}
-                                        hitSlop={10}
-                                    >
-                                        <PlatformIcon name="square.and.arrow.up" size={18} tintColor={textColor} />
-                                    </TouchableOpacity>
-                                )}
-                                <TouchableOpacity
-                                    style={[s.closeBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)', marginLeft: 12 }]}
-                                    onPress={() => { setActiveDocUrl(null); setActiveDocHtml(null); }}
-                                >
-                                    <PlatformIcon name="xmark" size={14} tintColor={textColor} />
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-                        <View style={s.previewContent}>
-                            {activeDocHtml ? (
-                                WebView ? (
-                                    <WebView
-                                        source={{ html: activeDocHtml }}
-                                        style={s.webview}
-                                        scalesPageToFit={true}
-                                    />
-                                ) : (
-                                    <ScrollView contentContainerStyle={{ padding: 20 }}>
-                                        <Text style={{ color: textColor }}>WebView is not available on this build.</Text>
-                                    </ScrollView>
-                                )
-                            ) : activeDocUrl ? (
-                                activeDocUrl.toLowerCase().includes('.pdf') && WebView ? (
-                                    <WebView
-                                        source={{ uri: activeDocUrl }}
-                                        style={s.webview}
-                                        scalesPageToFit={true}
-                                    />
-                                ) : null
-                            ) : null}
-                        </View>
-                    </GlassView>
-                </View>
-            </Modal>
-            
+            <CrewDocumentPreview
+                visible={!!activeDocUrl || !!activeDocHtml}
+                onClose={() => { setActiveDocUrl(null); setActiveDocHtml(null); }}
+                url={activeDocUrl}
+                html={activeDocHtml}
+                title={activeDocTitle}
+            />
+
             {/* Custom Options Picker Modal (Android) */}
             <Modal
                 visible={pickerVisible}
@@ -1568,12 +1523,12 @@ export function CrewDetailModal({
 
     return (
         <>
-            <Modal visible={visible} animationType="slide" transparent statusBarTranslucent={true}>
+            <Modal visible={visible} animationType="slide" transparent statusBarTranslucent={true} onRequestClose={closeDetails}>
                 <View style={s.overlay}>
                     <TouchableOpacity
                         style={StyleSheet.absoluteFillObject}
                         activeOpacity={1}
-                        onPress={onClose}
+                        onPress={closeDetails}
                     />
                     <GlassView
                         intensity={60}
@@ -1918,51 +1873,6 @@ const s = StyleSheet.create({
     },
 
     // Preview modal styling
-    previewOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.6)',
-        justifyContent: 'flex-end',
-    },
-    previewSheet: {
-        height: '90%',
-        borderTopLeftRadius: 32,
-        borderTopRightRadius: 32,
-        overflow: 'hidden',
-    },
-    previewHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 28,
-        paddingTop: 28,
-        paddingBottom: 16,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: 'rgba(0,0,0,0.08)',
-    },
-    previewTitle: {
-        fontSize: 18,
-        fontWeight: '800',
-        flex: 1,
-        marginRight: 10,
-    },
-    previewActionBtn: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    previewContent: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: 'rgba(0,0,0,0.02)',
-    },
-    webview: {
-        width: SCREEN_WIDTH,
-        height: '100%',
-        backgroundColor: 'transparent',
-    },
     previewImage: {
         width: SCREEN_WIDTH * 0.95,
         height: '90%',

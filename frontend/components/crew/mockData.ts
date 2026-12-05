@@ -1,5 +1,11 @@
 export type CrewRole = 'FOREMAN' | 'LEADER' | 'SKILLED' | 'HELPER' | 'OPERATOR' | 'GENERAL';
 export type CrewStatus = 'ACTIVE' | 'INACTIVE';
+
+export const CREW_STATUS_LABELS = {
+    ACTIVE: 'Active',
+    INACTIVE: 'Inactive',
+    COMPLETED: 'Completed',
+} as const;
 export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'HALF_DAY' | 'CUTI' | '';
 export type RequestType = 'LEAVE' | 'KASBON' | 'REIMBURSE';
 export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELED';
@@ -11,6 +17,8 @@ export interface CrewDocument {
     label: string;
     fileUrl: string;
     fileName: string;
+    storagePath?: string;
+    mimeType?: string;
 }
 
 export interface CrewMember {
@@ -563,14 +571,36 @@ export function generateContractNumber(
     return `ADY/${seq}/${projectNum}/CAC/${romanMonth}/${year}`;
 }
 
-export function formatCrewProjectCode(projectCode?: string | null): string {
-    const normalized = (projectCode ?? '')
+function normalizeCrewProjectCode(projectCode?: string | null): string {
+    return (projectCode ?? '')
         .normalize('NFKC')
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
+}
 
-    return normalized.replace(/^(?:\d+-)+(?=[A-Z0-9]*[A-Z])/, '');
+export function formatCrewProjectCode(projectCode?: string | null): string {
+    return normalizeCrewProjectCode(projectCode).replace(/^(?:\d+-)+(?=[A-Z0-9]*[A-Z])/, '');
+}
+
+export function getCrewProjectLabel(projectCode: string | undefined, projects: Project[]) {
+    const rawCode = normalizeCrewProjectCode(projectCode);
+    if (!rawCode) return { code: '', name: '' };
+
+    const shortCode = formatCrewProjectCode(rawCode);
+    const exactProject = projects.find(project => normalizeCrewProjectCode(project.code) === rawCode);
+    const compatibleProjects = projects.filter(project => formatCrewProjectCode(project.code) === shortCode);
+    const project = exactProject ?? (compatibleProjects.length === 1 ? compatibleProjects[0] : undefined);
+    if (!project) return { code: rawCode, name: '' };
+
+    const number = normalizeCrewProjectCode(project.number);
+    const formattedNumber = /^\d+$/.test(number) ? number.padStart(3, '0') : number;
+    const catalogCode = normalizeCrewProjectCode(project.code);
+    const code = formattedNumber
+        ? `${formattedNumber}-${shortCode}`
+        : (rawCode !== shortCode ? rawCode : catalogCode);
+
+    return { code, name: project.name?.trim() || '' };
 }
 
 export function matchProjectCode(code1?: string, code2?: string): boolean {

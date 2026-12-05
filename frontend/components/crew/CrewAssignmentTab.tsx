@@ -13,7 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
-import { Assignment, Project, CrewMember, CrewRole, CREW_ROLE_LABELS, formatCrewProjectCode, matchProjectCode } from './mockData';
+import { Assignment, Project, CrewMember, CrewRole, CREW_ROLE_LABELS, formatCrewProjectCode, matchProjectCode, CREW_STATUS_LABELS } from './mockData';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
 
@@ -639,7 +639,7 @@ export function CrewAssignmentTab({
                                     { label: 'Project', minWidth: 105, value: assignment => formatCrewProjectCode(assignment.projectCode) },
                                     { label: 'Start', minWidth: 100, value: assignment => formatDate(assignment.startDate), sortValue: assignment => assignment.startDate },
                                     { label: 'End', minWidth: 100, value: assignment => assignment.endDate ? formatDate(assignment.endDate) : 'Ongoing', sortValue: assignment => assignment.endDate },
-                                    { label: 'Status', minWidth: 100, value: assignment => assignment.status },
+                                    { label: 'Status', minWidth: 100, value: assignment => CREW_STATUS_LABELS[assignment.status] },
                                 ]}
                             />
                         ) : filteredAssignments.map(assign => {

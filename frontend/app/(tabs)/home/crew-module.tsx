@@ -1,3 +1,4 @@
+import { saveCrewProfile, type CrewProfile } from '@/lib/api/crewProfile';
 import { TableViewToggle, tableToolbarSurface, useDesktopTableView } from '@/components/ui/DesktopRecordTable';
 import { DESKTOP_LIST_PANE, DESKTOP_PANEL_HEADER, DESKTOP_PANEL_TITLE_ROW, DESKTOP_PANEL_TITLE, DESKTOP_PANEL_ACTION } from '@/constants/desktopLayout';
 import { HeaderBlurBackground } from '@/components/ui/HeaderBlurBackground';
@@ -630,11 +631,12 @@ export default function CrewScreen() {
     }, [activeSegment, dailyLogFiltersVisible, textColor, notifyCrewAction]);
 
     // --- State Handler Callbacks (Supabase Connected) ---
-    const handleSaveMember = useCallback(async (member: CrewMember) => {
-        if (!workspaceId) return;
+    const handleSaveMember = useCallback(async (member: CrewMember, profile?: CrewProfile) => {
+
         try {
             const isEdit = crewMembers.some(c => c.id === member.id);
-            const saved = await saveCrewMember(member, workspaceId);
+            const saved = profile ? await saveCrewProfile(member, profile) : workspaceId ? await saveCrewMember(member, workspaceId) : null;
+            if (!saved) return;
             
             // Trigger local notification
             if (isEdit) {
@@ -666,6 +668,7 @@ export default function CrewScreen() {
                 setSelectedMemberForDetail(saved);
             }
         } catch (err) {
+            if (profile) throw err;
             Alert.alert('Error', 'Gagal menyimpan data crew');
         }
     }, [workspaceId, selectedMemberForDetail, crewMembers, notifyCrewAction]);
@@ -1296,27 +1299,18 @@ export default function CrewScreen() {
                         visible={true}
                         onClose={() => setSelectedMemberForDetail(null)}
                         member={selectedMemberForDetail}
-                        onEdit={(member) => {
-                            setSelectedMemberForEdit(member);
-                            setMemberModalVisible(true);
-                        }}
                         onSave={handleSaveMember}
                         onDelete={handleDeleteMember}
                         assignments={assignments}
                         projects={projects}
                         crewMembers={crewMembers}
-                        onViewDocument={(html: string, title: string) => {
-                            setDocPreviewHtml(html);
-                            setDocPreviewTitle(title);
-                            setPreviewSource('DETAIL');
-                            setDocPreviewVisible(true);
-                        }}
                         onViewImage={(url: string, title: string) => {
                             setPreviewImageUrl(url);
                             setPreviewImageTitle(title);
                             setPreviewSource('DETAIL');
                         }}
                         isEmbedded={true}
+                        showDetailTitle={showCrewTable}
                     />
                 );
             }
@@ -1370,6 +1364,7 @@ export default function CrewScreen() {
                             setDocPreviewVisible(true);
                         }}
                         isEmbedded={true}
+                        showDetailTitle={showCrewTable}
                     />
                 );
             }

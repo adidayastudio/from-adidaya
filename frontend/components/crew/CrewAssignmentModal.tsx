@@ -1,3 +1,4 @@
+import { CrewProjectLabel } from './CrewProjectLabel';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
     Modal,
@@ -50,6 +51,7 @@ interface CrewAssignmentModalProps {
     assignments: Assignment[];
     onViewDocument?: (html: string, title: string) => void;
     isEmbedded?: boolean;
+    showDetailTitle?: boolean;
 }
 
 export function CrewAssignmentModal({
@@ -64,6 +66,7 @@ export function CrewAssignmentModal({
     assignments,
     onViewDocument,
     isEmbedded = false,
+    showDetailTitle = false,
 }: CrewAssignmentModalProps) {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
@@ -107,14 +110,6 @@ export function CrewAssignmentModal({
     const activeAssignment = assignments.find(
         a => a.crewId === selectedCrewId && a.status === 'ACTIVE' && a.id !== (assignment?.id || '')
     );
-    const activeProject = activeAssignment
-        ? projects.find(p => p.code === activeAssignment.projectCode)
-        : null;
-
-    const originalProject = useMemo(() => {
-        const code = assignment ? assignment.projectCode : (activeAssignment ? activeAssignment.projectCode : '');
-        return projects.find(p => p.code === code);
-    }, [assignment, activeAssignment, projects]);
 
     const targetTransferAssignment = useMemo(() => {
         if (assignment && assignment.id && assignment.projectCode !== selectedProjectCode) {
@@ -776,15 +771,17 @@ export function CrewAssignmentModal({
         ? [s.embeddedSheet, { backgroundColor: isDark ? '#000000' : '#F2F2F7' }]
         : [s.sheet, { backgroundColor: isDark ? '#121212' : '#F2F2F7' }];
 
+    const crewName = selectedCrew?.name || assignment?.crewName;
+    const detailTitle = crewName
+        ? (showDetailTitle ? `Assignment: ${crewName}` : crewName)
+        : 'Assignment Details';
+
     const content = (
         <View style={containerStyle}>
             {/* Header */}
             <View style={[s.header, isEmbedded && { paddingTop: 20, paddingHorizontal: 24, paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' }]}>
                 <Text style={[s.headerTitle, { color: textColor }]}>
-                    {!isEditing 
-                        ? (selectedCrew?.name || assignment?.crewName || 'Assignment Details')
-                        : (assignment ? 'Edit Assignment' : 'New Assignment')
-                    }
+                    {isEditing ? (assignment ? 'Edit Assignment' : 'New Assignment') : detailTitle}
                 </Text>
                 <TouchableOpacity onPress={onClose}>
                     <Ionicons name="close" size={24} color={isDark ? '#FFF' : '#000'} />
@@ -799,9 +796,7 @@ export function CrewAssignmentModal({
                                     <View style={[s.sectionCard, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' }]}>
                                         <Text style={[s.label, { color: subtextColor }]}>Current Project</Text>
                                         <View style={[s.detailDisplay, { backgroundColor: inputBg }]}>
-                                            <Text style={[s.detailText, { color: textColor, fontWeight: '700' }]}>
-                                                {originalProject ? `${originalProject.code} — ${originalProject.name}` : (assignment?.projectCode || '')}
-                                            </Text>
+                                            <CrewProjectLabel projectCode={assignment?.projectCode} projects={projects} isDark={isDark} />
                                         </View>
 
                                         <Text style={[s.label, { color: subtextColor, marginTop: 12 }]}>Contract Number</Text>
@@ -1019,24 +1014,14 @@ export function CrewAssignmentModal({
                                         <View style={[s.detailDisplay, { backgroundColor: inputBg, height: 'auto', paddingVertical: 12 }]}>
                                             {assignment ? (
                                                 <View style={{ gap: 2 }}>
-                                                    <Text style={[s.dropdownTriggerText, { color: textColor, fontWeight: '700' }]}>
-                                                        {assignment.projectCode}
-                                                    </Text>
-                                                    <Text style={[s.dropdownTriggerText, { color: textColor }]}>
-                                                        {originalProject ? originalProject.name : ''}
-                                                    </Text>
+                                                    <CrewProjectLabel projectCode={assignment.projectCode} projects={projects} isDark={isDark} />
                                                     <Text style={{ color: subtextColor, fontSize: 13, fontWeight: '500' }}>
                                                         {`Duration: ${assignment.endDate ? getDurationInMonths(assignment.startDate, assignment.endDate) : 'Ongoing'}`}
                                                     </Text>
                                                 </View>
                                             ) : activeAssignment ? (
                                                 <View style={{ gap: 2 }}>
-                                                    <Text style={[s.dropdownTriggerText, { color: textColor, fontWeight: '700' }]}>
-                                                        {activeAssignment.projectCode}
-                                                    </Text>
-                                                    <Text style={[s.dropdownTriggerText, { color: textColor }]}>
-                                                        {activeProject ? activeProject.name : ''}
-                                                    </Text>
+                                                    <CrewProjectLabel projectCode={activeAssignment.projectCode} projects={projects} isDark={isDark} />
                                                     <Text style={{ color: subtextColor, fontSize: 13, fontWeight: '500' }}>
                                                         {`${activeAssignment.startDate} to ${activeAssignment.endDate || 'Ongoing'}`}
                                                     </Text>
