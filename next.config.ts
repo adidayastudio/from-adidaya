@@ -11,6 +11,16 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
+        source: "/legacy/finance/:path*",
+        destination: "/flow/finance/:path*",
+        permanent: false,
+      },
+      {
+        source: "/legacy",
+        destination: "/legacy/projects",
+        permanent: false,
+      },
+      {
         source: "/projects/:path*",
         destination: "/project/:path*",
         permanent: true,
@@ -24,6 +34,18 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return [
+      {
+        source: "/legacy/projects",
+        destination: "/project",
+      },
+      {
+        source: "/legacy/projects/:id",
+        destination: "/flow/projects/:id",
+      },
+      {
+        source: "/legacy/projects/:id/:path+",
+        destination: "/flow/projects/:id/:path+",
+      },
       {
         source: "/project/settings/:path*",
         destination: "/flow/projects/settings/:path*",

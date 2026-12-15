@@ -8,7 +8,7 @@ import { Project } from "@/types/project";
 import ProjectCard from "@/components/project/ProjectCard";
 import CompactProjectCard from "@/components/project/CompactProjectCard";
 import { Folder, Flame, Activity, Clock, CheckSquare, Archive, Plus, ChevronRight, Settings, PauseCircle } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import NewProjectDrawer from "@/components/project/NewProjectDrawer";
 
 import PageWrapper from "@/components/layout/PageWrapper";
@@ -36,6 +36,7 @@ export default function ProjectPage() {
     const [fallbackWorkspaceId, setFallbackWorkspaceId] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState("active");
     const router = useRouter();
+    const projectRoot = usePathname().startsWith("/legacy/") ? "/legacy/projects" : "/project";
 
     const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
         setIsScrolled(e.currentTarget.scrollTop > 20);
@@ -65,7 +66,7 @@ export default function ProjectPage() {
                 {/* Settings Bubble */}
                 <div className="h-9 w-9 flex items-center justify-center rounded-full border border-white/20 dark:border-neutral-700/20 bg-white/10 dark:bg-neutral-800/10 backdrop-blur-xl shadow-sm pointer-events-auto transition-all">
                     <button
-                        onClick={() => router.push("/project/settings")}
+                        onClick={() => router.push(`${projectRoot}/settings`)}
                         className="h-7 w-7 rounded-full flex items-center justify-center hover:bg-white/20 dark:hover:bg-neutral-700/60 text-neutral-800 dark:text-neutral-200 active:scale-95 transition-all"
                     >
                         <Settings size={18} strokeWidth={1.5} />
@@ -207,7 +208,7 @@ export default function ProjectPage() {
                                 <>
                                     <div className="h-10 w-10 flex items-center justify-center rounded-full border border-black/[0.03] dark:border-white/[0.05] bg-white dark:bg-neutral-900 shadow-sm transition-all relative">
                                         <button
-                                            onClick={() => router.push("/project/settings")}
+                                            onClick={() => router.push(`${projectRoot}/settings`)}
                                             className="p-2 rounded-full hover:bg-gray-50 dark:hover:bg-neutral-800 transition-colors"
                                         >
                                             <Settings size={20} className="text-neutral-600 dark:text-neutral-400" strokeWidth={1.5} />
@@ -236,7 +237,7 @@ export default function ProjectPage() {
                                             <div key={p.id} className="snap-center">
                                                 <ProjectCard
                                                     project={p}
-                                                    onClick={() => router.push(`/project/${p.id}`)}
+                                                    onClick={() => router.push(`${projectRoot}/${p.id}`)}
                                                 />
                                             </div>
                                         ))}
@@ -252,7 +253,7 @@ export default function ProjectPage() {
                                             <CompactProjectCard
                                                 key={p.id}
                                                 project={p}
-                                                onClick={() => router.push(`/project/${p.id.replace('-copy1', '').replace('-copy2', '')}`)}
+                                                onClick={() => router.push(`${projectRoot}/${p.id.replace('-copy1', '').replace('-copy2', '')}`)}
                                             />
                                         ))}
                                     </div>
