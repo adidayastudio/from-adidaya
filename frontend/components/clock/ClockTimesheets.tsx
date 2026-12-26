@@ -17,7 +17,7 @@ import { SwiftUIImagePreviewSheet } from '../crew/SwiftUIImagePreviewSheet';
 import { SearchablePicker } from '../ui/SearchablePicker';
 import { PlatformIcon } from '../ui/PlatformIcon';
 import { AttendanceCorrectionModal } from './AttendanceCorrectionModal';
-import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
+import { ALL_HOLIDAYS } from '@/lib/constants/holidays';
 import { PlatformContextMenu as ContextMenu, ContextMenuAction } from '@/components/ui/PlatformContextMenu';
 import * as Haptics from 'expo-haptics';
 import { sharePersonalTimesheet, shareTeamTimesheet, generatePersonalTimesheetHtml, generateTeamTimesheetHtml } from '@/lib/shareHelper';
@@ -30,7 +30,7 @@ import {
 } from '@/lib/api/clockSetup';
 
 const getHolidayText = (dateStr: string) => {
-    const holiday = HOLIDAYS_2026.find(h => h.date === dateStr);
+    const holiday = ALL_HOLIDAYS.find(h => h.date === dateStr);
     if (!holiday) return null;
     
     const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -476,7 +476,7 @@ export function ClockTimesheets({
                 if (existing) {
                     combined.push(existing);
                 } else {
-                    const holiday = HOLIDAYS_2026.find(h => h.date === dateStr);
+                    const holiday = ALL_HOLIDAYS.find(h => h.date === dateStr);
                     const isWknd = isWeekendDay(day);
                     if (holiday) {
                         combined.push({
@@ -545,7 +545,7 @@ export function ClockTimesheets({
         const combinedTeam: AttendanceRecord[] = [];
         daysInMonth.forEach(day => {
             const dateStr = format(day, 'yyyy-MM-dd');
-            const holiday = HOLIDAYS_2026.find(h => h.date === dateStr);
+            const holiday = ALL_HOLIDAYS.find(h => h.date === dateStr);
             const isWknd = isWeekendDay(day);
 
             allMembers.forEach(member => {

@@ -1,5 +1,5 @@
 import { addDays, subDays, startOfWeek, endOfWeek, eachDayOfInterval, format, isWeekend, isSameDay, getDaysInMonth, startOfMonth, endOfMonth, isSaturday, isSunday } from "date-fns";
-import { HOLIDAYS_2026 } from "./constants/holidays";
+import { ALL_HOLIDAYS } from "./constants/holidays";
 
 export type AttendanceStatus = "present" | "ontime" | "intime" | "late" | "absent" | "sick" | "leave" | "weekend" | "holiday";
 
@@ -59,7 +59,7 @@ function getWorkDaysInMonth(date: Date): number {
         
         // Exclude Holidays
         const dateStr = format(d, "yyyy-MM-dd");
-        if (HOLIDAYS_2026.some(h => h.date === dateStr)) return false;
+        if (ALL_HOLIDAYS.some(h => h.date === dateStr)) return false;
         
         return true;
     }).length;
@@ -78,7 +78,7 @@ function getTotalWorkHoursInMonth(date: Date): number {
         
         // Exclude Holidays
         const dateStr = format(d, "yyyy-MM-dd");
-        if (HOLIDAYS_2026.some(h => h.date === dateStr)) return acc;
+        if (ALL_HOLIDAYS.some(h => h.date === dateStr)) return acc;
 
         if (d >= newScheduleStartDate) {
             // Standard Schedule: Mon-Fri = 8 hours, Sat = 0
@@ -141,7 +141,7 @@ export function getWorkDaysPassed(date: Date): number {
         if (isSaturday(currentHook) && currentHook >= newScheduleStartDate) continue;
 
         const dateStr = format(currentHook, "yyyy-MM-dd");
-        const isHoliday = HOLIDAYS_2026.some(h => h.date === dateStr);
+        const isHoliday = ALL_HOLIDAYS.some(h => h.date === dateStr);
         if (isHoliday) continue;
 
         workDays++;
@@ -185,7 +185,7 @@ export function calculateMonthlySummaryMetrics(records: AttendanceRecord[], refe
             if (isSunday(d)) continue;
             
             const dateStr = format(d, "yyyy-MM-dd");
-            if (HOLIDAYS_2026.some(h => h.date === dateStr)) continue;
+            if (ALL_HOLIDAYS.some(h => h.date === dateStr)) continue;
 
             if (d >= newScheduleStartDate) {
                 if (!isSaturday(d)) passedMinutes += (8 * 60);

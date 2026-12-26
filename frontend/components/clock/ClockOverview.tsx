@@ -13,7 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Reanimated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { PlatformIcon } from '@/components/ui/PlatformIcon';
 import { ClockConfirmModal, ClockConfirmPayload } from '@/components/home/ClockConfirmModal';
-import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
+import { ALL_HOLIDAYS } from '@/lib/constants/holidays';
 import ContextMenu, { ContextMenuAction } from '@/components/ui/PlatformContextMenu';
 import Svg, { Path, Circle, Line, Defs, LinearGradient as SvgGradient, Stop, G, Text as SvgText } from 'react-native-svg';
 
@@ -659,7 +659,7 @@ export function ClockOverview({ renderPart = 'all' }: ClockOverviewProps = {}) {
             const dayOfWeek = dateObj.getDay(); // 0 = Sunday, 6 = Saturday
             const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
             const dateStr = format(dateObj, 'yyyy-MM-dd');
-            const isHoliday = HOLIDAYS_2026.some(h => h.date === dateStr);
+            const isHoliday = ALL_HOLIDAYS.some(h => h.date === dateStr);
 
             if (isWeekend || isHoliday) {
                 // Libur / Hari Non-Kerja: nilai 0
@@ -753,7 +753,7 @@ export function ClockOverview({ renderPart = 'all' }: ClockOverviewProps = {}) {
     }, [selectedSummaryMonth, monthRecords, monthlyStats, currentTime, summaryChartWidth]);
 
     const todayStr = format(currentTime, 'yyyy-MM-dd');
-    const holidayToday = HOLIDAYS_2026.find(h => h.date === todayStr);
+    const holidayToday = ALL_HOLIDAYS.find(h => h.date === todayStr);
     const holidayText = holidayToday 
         ? (holidayToday.type === 'holiday' 
             ? `Today is Holiday: ${holidayToday.nameEn}` 

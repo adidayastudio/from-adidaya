@@ -1,4 +1,4 @@
-import { HOLIDAYS_2026 } from "@/lib/constants/holidays";
+import { ALL_HOLIDAYS } from "@/lib/constants/holidays";
 
 export const HOLIDAYS = [
     // 2024 (For historical data if needed)
@@ -38,26 +38,45 @@ export const HOLIDAYS = [
     "2025-12-25", // Christmas
 ];
 
+function toLocalDateStr(date: string | Date): string {
+    if (typeof date === "string") {
+        // Preserve YYYY-MM-DD directly without UTC shift
+        const match = date.match(/^(\d{4}-\d{2}-\d{2})/);
+        if (match) return match[1];
+    }
+    const d = date instanceof Date ? date : new Date(date);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+}
+
 export function isHoliday(date: string | Date): boolean {
-    const d = new Date(date);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = toLocalDateStr(date);
     const isLegacyHoliday = HOLIDAYS.includes(dateStr);
-    const is2026Holiday = HOLIDAYS_2026.some(h => h.date === dateStr);
-    return isLegacyHoliday || is2026Holiday;
+    const isConfiguredHoliday = ALL_HOLIDAYS.some(h => h.date === dateStr);
+    return isLegacyHoliday || isConfiguredHoliday;
 }
 
 export function isCrewPaidHoliday(date: string | Date): boolean {
-    const d = new Date(date);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = toLocalDateStr(date);
     const isLegacyHoliday = HOLIDAYS.includes(dateStr);
-    const h2026 = HOLIDAYS_2026.find(h => h.date === dateStr);
-    const is2026PaidHoliday = h2026 ? h2026.type === "holiday" : false;
+    const configured = ALL_HOLIDAYS.find(h => h.date === dateStr);
+    // Collective leave (Cuti Bersama) does NOT trigger crew holiday/overtime daily rate
+    const isConfiguredPaidHoliday = configured ? configured.type === "holiday" : false;
 
-    return isLegacyHoliday || is2026PaidHoliday;
+    return isLegacyHoliday || isConfiguredPaidHoliday;
 }
 
 export function isSunday(date: string | Date): boolean {
-    const d = new Date(date);
+    if (typeof date === "string") {
+        const match = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (match) {
+            const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+            return d.getDay() === 0;
+        }
+    }
+    const d = date instanceof Date ? date : new Date(date);
     return d.getDay() === 0;
 }
 

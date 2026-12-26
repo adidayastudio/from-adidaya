@@ -7,7 +7,7 @@ import { format, differenceInMinutes, startOfWeek, endOfWeek } from 'date-fns';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { fetchTodaySessions, fetchAttendanceRecords, AttendanceRecord } from './api/attendance';
-import { HOLIDAYS_2026 } from './constants/holidays';
+import { ALL_HOLIDAYS } from './constants/holidays';
 
 type NotificationsModule = typeof ExpoNotifications;
 
@@ -161,7 +161,7 @@ export async function checkLocalAttendanceNotifications(userId: string) {
         // 1. Clock-In Reminder after 8:00 AM
         // -------------------------------------------------------------
         const isWeekend = now.getDay() === 0 || now.getDay() === 6;
-        const isHolidayToday = HOLIDAYS_2026.some(h => h.date === todayStr);
+        const isHolidayToday = ALL_HOLIDAYS.some(h => h.date === todayStr);
 
         // Only remind on working days (Mon-Fri) if not holiday
         if (!isWeekend && !isHolidayToday) {
@@ -247,7 +247,7 @@ export async function checkLocalAttendanceNotifications(userId: string) {
             const tomorrowDay = tomorrow.getDay();
             const tomorrowIsWeekend = tomorrowDay === 0 || tomorrowDay === 6;
 
-            const holidayTomorrow = HOLIDAYS_2026.find(h => h.date === tomorrowStr);
+            const holidayTomorrow = ALL_HOLIDAYS.find(h => h.date === tomorrowStr);
             if (holidayTomorrow) {
                 const key = `@adidaya:local_notif:holiday_tomorrow:${tomorrowStr}`;
                 const alreadySent = await AsyncStorage.getItem(key);
@@ -303,7 +303,7 @@ export async function checkGeofenceNotification(latitude: number, longitude: num
 
         // Check if today is weekend or holiday
         const isWeekend = now.getDay() === 0 || now.getDay() === 6;
-        const isHolidayToday = HOLIDAYS_2026.some(h => h.date === todayStr);
+        const isHolidayToday = ALL_HOLIDAYS.some(h => h.date === todayStr);
         if (isWeekend || isHolidayToday) return;
 
         // Fetch sessions for today

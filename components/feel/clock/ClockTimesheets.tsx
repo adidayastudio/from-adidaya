@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect } from "react";
 import clsx from "clsx";
 import { startOfWeek, endOfWeek, eachDayOfInterval, format, isSameDay, startOfMonth, endOfMonth, isSunday, isSaturday, min, isWeekend, subMonths } from "date-fns";
-import { HOLIDAYS_2026 } from "@/lib/constants/holidays";
+import { ALL_HOLIDAYS } from "@/lib/constants/holidays";
 import { Download, ChevronDown, ChevronUp, Clock, AlertCircle, CheckCircle, Search, List, Grid3X3, ArrowUpDown, BarChart3, Calendar, User, Users, ChevronLeft, ChevronRight, Check, AlertTriangle, Loader2, X, MapPin } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ReferenceLine, ReferenceArea, ComposedChart, Line, Bar, BarChart, LabelList } from "recharts";
 import { Button } from "@/shared/ui/primitives/button/button";
@@ -213,7 +213,7 @@ export function ClockTimesheets({ role, userName = "Staff Member", viewMode: per
                                     }
 
                                     // 3. Check for Holidays
-                                    const holiday = HOLIDAYS_2026.find(h => h.date === dateStr);
+                                    const holiday = ALL_HOLIDAYS.find(h => h.date === dateStr);
                                     if (holiday) {
                                         return {
                                             id: `holiday-${dateStr}`,
@@ -1554,7 +1554,7 @@ export function ClockTimesheets({ role, userName = "Staff Member", viewMode: per
 
                                                 // Holiday / Leave Lookup (Global, outside of record existence)
                                                 // This ensures future holidays or past holidays (before start) are visible
-                                                const holidayInfo = HOLIDAYS_2026.find(h => h.date === dateStr);
+                                                const holidayInfo = ALL_HOLIDAYS.find(h => h.date === dateStr);
                                                 const isGlobalHoliday = !!holidayInfo && holidayInfo.type === 'holiday';
                                                 const isGlobalCollectiveLeave = !!holidayInfo && holidayInfo.type === 'collective_leave';
 
@@ -1691,7 +1691,7 @@ export function ClockTimesheets({ role, userName = "Staff Member", viewMode: per
                                         const isSundayDay = isSunday(dayDate);
 
                                         // Check for Public Holidays and Collective Leaves
-                                        const holidayInfo = HOLIDAYS_2026.find(h => h.date === dateStr);
+                                        const holidayInfo = ALL_HOLIDAYS.find(h => h.date === dateStr);
                                         const isGlobalHoliday = holidayInfo?.type === "holiday";
                                         const isGlobalCollectiveLeave = holidayInfo?.type === "collective_leave";
 

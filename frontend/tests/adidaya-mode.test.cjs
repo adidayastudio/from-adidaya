@@ -106,7 +106,7 @@ test('native location watchdog ends a stalled request', async () => {
 });
 
 test('attendance and geofence reminder entry points cannot send notifications', async () => {
-  const api = load('lib/notificationService.ts', { './supabase': { APP_MODE: 'adidaya' }, '@react-native-async-storage/async-storage': storage, 'react-native': { Platform: { OS: 'web' } }, 'expo-constants': {}, './api/attendance': new Proxy({}, { get: () => () => { throw new Error('Must not query attendance for disabled reminders'); } }), './constants/holidays': { HOLIDAYS_2026: [] } });
+  const api = load('lib/notificationService.ts', { './supabase': { APP_MODE: 'adidaya' }, '@react-native-async-storage/async-storage': storage, 'react-native': { Platform: { OS: 'web' } }, 'expo-constants': {}, './api/attendance': new Proxy({}, { get: () => () => { throw new Error('Must not query attendance for disabled reminders'); } }), './constants/holidays': { HOLIDAYS_2026: [], ALL_HOLIDAYS: [] } });
   await api.checkLocalAttendanceNotifications('test-user');
   await api.checkGeofenceNotification(0, 0, 'test-user');
 });

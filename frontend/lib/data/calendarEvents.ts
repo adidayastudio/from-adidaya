@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
+import { ALL_HOLIDAYS } from '@/lib/constants/holidays';
 
 export type CalendarEventType =
     | 'public_holiday'
@@ -91,9 +91,9 @@ export function formatFullCalendarDate(dateStr: string): string {
     return `${day} ${MONTHS[month - 1]} ${year}`;
 }
 
-// Seed Forma Master Calendar from HOLIDAYS_2026
+// Seed Forma Master Calendar from ALL_HOLIDAYS (2026–2027)
 export function getFormaMasterEvents(): CalendarEventItem[] {
-    return HOLIDAYS_2026.map((h, index) => {
+    return ALL_HOLIDAYS.map((h, index) => {
         const isJoint = h.type === 'collective_leave';
         const cleanNameId = h.nameId
             .replace(/^Libur Nasional:\s*/i, '')

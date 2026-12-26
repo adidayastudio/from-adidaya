@@ -22,7 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { Colors } from '@/constants/theme';
 import { CrewMember, DailyLog, CrewRequest, Project, INITIAL_PROJECTS, CrewRole, CREW_ROLE_LABELS, formatCrewProjectCode, matchProjectCode } from './mockData';
-import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
+import { ALL_HOLIDAYS } from '@/lib/constants/holidays';
 import * as FileSystem from 'expo-file-system/legacy';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -108,7 +108,7 @@ const formatMonthRange = (startStr: string): string => {
     return `${monthName} 1-${lastDay}`;
 };
 
-// Timezone-safe holiday and Sunday check
+// Timezone-safe paid holiday and Sunday check (excludes collective_leave / Cuti Bersama)
 const isHolidayDate = (dateStr: string) => {
     const parts = dateStr.split('-');
     if (parts.length === 3) {
@@ -118,7 +118,7 @@ const isHolidayDate = (dateStr: string) => {
         const date = new Date(year, month, day);
         if (date.getDay() === 0) return true;
     }
-    return HOLIDAYS_2026.some(h => h.date === dateStr);
+    return ALL_HOLIDAYS.some(h => h.date === dateStr && h.type === 'holiday');
 };
 
 export function CrewPayrollTab({

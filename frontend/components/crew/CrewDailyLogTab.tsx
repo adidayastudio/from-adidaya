@@ -22,9 +22,9 @@ import { SwiftUICrewHoursSheet } from './SwiftUICrewHoursSheet';
 import { GlassView } from '@/components/ui/GlassView';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SearchablePicker } from '@/components/ui/SearchablePicker';
-import { HOLIDAYS_2026 } from '@/lib/constants/holidays';
+import { ALL_HOLIDAYS } from '@/lib/constants/holidays';
 
-// Timezone-safe holiday check
+// Timezone-safe paid holiday check (excludes collective_leave / Cuti Bersama)
 const isHolidayDate = (dateStr: string) => {
     const parts = dateStr.split('-');
     if (parts.length === 3) {
@@ -34,7 +34,7 @@ const isHolidayDate = (dateStr: string) => {
         const date = new Date(year, month, day);
         if (date.getDay() === 0) return true;
     }
-    return HOLIDAYS_2026.some(h => h.date === dateStr);
+    return ALL_HOLIDAYS.some(h => h.date === dateStr && h.type === 'holiday');
 };
 
 const getHolidayName = (dateStr: string) => {
@@ -46,7 +46,7 @@ const getHolidayName = (dateStr: string) => {
         const date = new Date(year, month, day);
         if (date.getDay() === 0) return 'Sunday';
     }
-    const found = HOLIDAYS_2026.find(h => h.date === dateStr);
+    const found = ALL_HOLIDAYS.find(h => h.date === dateStr && h.type === 'holiday');
     return found ? found.nameEn : '';
 };
 
